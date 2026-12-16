@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>GitHub UI Mods</title>
+    <style>
+      :root {
+        color-scheme: dark;
+      }
+      body {
+        width: 360px;
+        margin: 0;
+        padding: 16px;
+        background: #0d1117;
+        color: #e6edf3;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+        font-size: 13px;
+      }
+      h1 {
+        font-size: 15px;
+        font-weight: 600;
+        margin: 0 0 4px 0;
+      }
+      p.sub {
+        margin: 0 0 12px 0;
+        color: #8b949e;
+        font-size: 11px;
+        line-height: 1.4;
+      }
+      .group-title {
+        font-size: 11px;
+        font-weight: 600;
+        color: #8b949e;
+        margin: 12px 0 6px;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+      }
+      label.row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 8px 10px;
+        border: 1px solid #21262d;
+        border-radius: 6px;
+        margin-bottom: 6px;
+        background: #161b22;
+        cursor: pointer;
+      }
+      label.row:hover {
+        border-color: #30363d;
+      }
+      .label-text {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+      .label-title {
+        font-weight: 500;
+        color: #f0f6fc;
+      }
+      .label-desc {
+        font-size: 11px;
+        color: #8b949e;
+      }
+      .custom-css-box {
+        margin-top: 6px;
+        padding: 8px;
+        border: 1px solid #21262d;
+        border-radius: 6px;
+        background: #161b22;
+      }
+      textarea#customUserCss {
+        width: 100%;
+        min-height: 84px;
+        padding: 6px 8px;
+        border-radius: 4px;
+        border: 1px solid #30363d;
+        background: #0d1117;
+        color: #e6edf3;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 11px;
+        line-height: 1.4;
+        resize: vertical;
+        box-sizing: border-box;
+      }
+      .save-hint {
+        margin-top: 4px;
+        font-size: 10px;
+        color: #8b949e;
+        display: flex;
+        justify-content: space-between;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>GitHub UI Mods</h1>
+    <p class="sub">Opinionated personal GitHub UI preferences + open-source user customizations</p>
+
+    <div class="group-title">UI Mods</div>
+    <label class="row">
+      <span class="label-text">
+        <span class="label-title">Prioritize README at Top</span>
+        <span class="label-desc">Hoist README, clean ?tab=readme-ov-file URL &amp; 4-space code tabs</span>
+      </span>
+      <input type="checkbox" id="prioritizeReadme" checked />
+    </label>
+
+    <label class="row">
+      <span class="label-text">
+        <span class="label-title">Prioritize Releases Above About</span>
+        <span class="label-desc">Hoist Releases above About with diff, changelog preview &amp; inline backticks</span>
+      </span>
+      <input type="checkbox" id="prioritizeReleases" checked />
+    </label>
+
+    <label class="row">
+      <span class="label-text">
+        <span class="label-title">Stacked Language Breakdown</span>
+        <span class="label-desc">Full-width stacked rows aligned beside file browser</span>
+      </span>
+      <input type="checkbox" id="stackedLanguages" checked />
+    </label>
+
+    <label class="row">
+      <span class="label-text">
+        <span class="label-title">Miller Columns File Browser</span>
+        <span class="label-desc">3-column explorer with Go to file &amp; Add file inside</span>
+      </span>
+      <input type="checkbox" id="millerColumns" checked />
+    </label>
+
+    <label class="row">
+      <span class="label-text">
+        <span class="label-title">Floating Issue Comment Box</span>
+        <span class="label-desc">Draggable floating reply box with Quote, Minimize &amp; Dock on issues &amp; PRs</span>
+      </span>
+      <input type="checkbox" id="floatingCommentBox" checked />
+    </label>
+
+    <label class="row">
+      <span class="label-text">
+        <span class="label-title">Clean Repo Sidebar &amp; Footer</span>
+        <span class="label-desc">Hide redundant About→Readme link, empty sections, +more links &amp; dim footer</span>
+      </span>
+      <input type="checkbox" id="cleanRepoSidebar" checked />
+    </label>
+
+    <label class="row">
+      <span class="label-text">
+        <span class="label-title">Repo Header Owner Avatar</span>
+        <span class="label-desc">Show owner/org avatar beside the repo name on the front page</span>
+      </span>
+      <input type="checkbox" id="repoHeaderAvatar" checked />
+    </label>
+
+    <label class="row">
+      <span class="label-text">
+        <span class="label-title">Sticky Headers &amp; Sidebar</span>
+        <span class="label-desc">Pin README/file headers &amp; make front-page sidebar sticky when it fits</span>
+      </span>
+      <input type="checkbox" id="stickyFileHeader" />
+    </label>
+
+    <label class="row">
+      <span class="label-text">
+        <span class="label-title">Compact File Browser Rows</span>
+        <span class="label-desc">Tighter vertical padding in Miller Columns &amp; file tables</span>
+      </span>
+      <input type="checkbox" id="compactFileRows" />
+    </label>
+
+    <label class="row">
+      <span class="label-text">
+        <span class="label-title">Hide Bot &amp; Reaction Noise</span>
+        <span class="label-desc">Collapse automated bot comments in PR &amp; issue timelines</span>
+      </span>
+      <input type="checkbox" id="hideBotNoise" />
+    </label>
+
+    <div class="group-title">Your Custom Mods (Open-Source Extensible)</div>
+    <label class="row">
+      <span class="label-text">
+        <span class="label-title">Enable Custom User Mods</span>
+        <span class="label-desc">Apply your own CSS rules &amp; custom DOM mod hooks</span>
+      </span>
+      <input type="checkbox" id="enableCustomUserMods" checked />
+    </label>
+
+    <div class="custom-css-box">
+      <textarea
+        id="customUserCss"
+        spellcheck="false"
+        placeholder="/* Add your custom GitHub CSS rules here */"
+      ></textarea>
+      <div class="save-hint">
+        <span id="customCssStatus">Synced automatically via chrome.storage.sync</span>
+      </div>
+    </div>
+
+    <script src="popup.js"></script>
+  </body>
+</html>
+

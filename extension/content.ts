@@ -1,0 +1,2650 @@
+/**
+ * GitHub UI Mods — High-Speed Content Script (MV3)
+ * Built around opinionated personal preferences for the GitHub UI, with an open-source
+ * custom CSS & DOM mod architecture so users can add their own customizations.
+ */
+
+export interface ExtensionSettings {
+  prioritizeReadme: boolean;
+  prioritizeReleases: boolean;
+  stackedLanguages: boolean;
+  millerColumns: boolean;
+  floatingCommentBox: boolean;
+  cleanRepoSidebar: boolean;
+  repoHeaderAvatar: boolean;
+  stickyFileHeader: boolean;
+  compactFileRows: boolean;
+  hideBotNoise: boolean;
+  enableCustomUserMods: boolean;
+  customUserCss: string;
+}
+
+export const DEFAULT_CUSTOM_USER_CSS = `/* Add your own custom GitHub UI CSS rules here (synced via chrome.storage.sync) */
+.cf-miller-item[aria-selected="true"] {
+  box-shadow: inset 2px 0 0 #38bdf8;
+}`;
+
+export const DEFAULT_SETTINGS: ExtensionSettings = {
+  prioritizeReadme: true,
+  prioritizeReleases: true,
+  stackedLanguages: true,
+  millerColumns: true,
+  floatingCommentBox: true,
+  cleanRepoSidebar: true,
+  repoHeaderAvatar: true,
+  stickyFileHeader: false,
+  compactFileRows: false,
+  hideBotNoise: false,
+  enableCustomUserMods: true,
+  customUserCss: DEFAULT_CUSTOM_USER_CSS,
+};
+
+export interface CustomDomMod {
+  id: string;
+  name: string;
+  description: string;
+  run: (meta: { owner: string; repo: string; branch: string } | null) => void;
+}
+
+/**
+ * Open-Source Custom DOM Mod Registry.
+ * Users forking or extending GitHub UI Mods can register custom DOM transforms here.
+ */
+export const USER_CUSTOM_DOM_MODS: CustomDomMod[] = [];
+
+export function registerCustomDomMod(mod: CustomDomMod): void {
+  const idx = USER_CUSTOM_DOM_MODS.findIndex((m) => m.id === mod.id);
+  if (idx >= 0) {
+    USER_CUSTOM_DOM_MODS[idx] = mod;
+  } else {
+    USER_CUSTOM_DOM_MODS.push(mod);
+  }
+}
+
+const ATTR_MAP: Record<Exclude<keyof ExtensionSettings, 'customUserCss'>, string> = {
+  prioritizeReadme: 'data-cf-readme-top',
+  prioritizeReleases: 'data-cf-releases-top',
+  stackedLanguages: 'data-cf-stacked-langs',
+  millerColumns: 'data-cf-miller-columns',
+  floatingCommentBox: 'data-cf-floating-comment',
+  cleanRepoSidebar: 'data-cf-clean-sidebar',
+  repoHeaderAvatar: 'data-cf-repo-avatar',
+  stickyFileHeader: 'data-cf-sticky-header',
+  compactFileRows: 'data-cf-compact-rows',
+  hideBotNoise: 'data-cf-hide-bots',
+  enableCustomUserMods: 'data-cf-custom-mods',
+};
+
+interface TreeEntry {
+  name: string;
+  path: string;
+  type: 'dir' | 'file';
+  url: string;
+}
+
+let currentSettings: ExtensionSettings = { ...DEFAULT_SETTINGS };
+let readmeResizeObserver: ResizeObserver | null = null;
+let observedReadmeBranch: HTMLElement | null = null;
+
+function applyRootAttributes(settings: ExtensionSettings): void {
+  const root = document.documentElement;
+  if (!root) return;
+  (Object.keys(ATTR_MAP) as Array<keyof typeof ATTR_MAP>).forEach((key) => {
+    root.setAttribute(ATTR_MAP[key], String(Boolean(settings[key])));
+  });
+}
+
+/**
+ * Finds the Lowest Common Ancestor (LCA) between the README article (`article.markdown-body`)
+ * and the Folders & Files table (`#folders-and-files` or `table[aria-labelledby="folders-and-files"]`)
+ * and tags their direct branches so CSS Flexbox `order: -10` hoists README to the top cleanly.
+ */
+function tagReadmeAndFileBranches(): void {
+  const md = document.querySelector<HTMLElement>(
+    'article.markdown-body, #readme, [data-testid="readme"]'
+  );
+  const folders =
+    document.getElementById('folders-and-files') ||
+    document.querySelector<HTMLElement>(
+      'table[aria-labelledby="folders-and-files"], [aria-labelledby="folders-and-files"]'
+    );
+
+  if (!md || !folders) return;
+
+  const mdAncestors = new Set<HTMLElement>();
+  let cur: HTMLElement | null = md;
+  while (cur) {
+    mdAncestors.add(cur);
+    cur = cur.parentElement;
+  }
+
+  let lca: HTMLElement | null = folders;
+  while (lca && !mdAncestors.has(lca)) {
+    lca = lca.parentElement;
+  }
+
+  if (!lca || lca === document.body) return;
+
+  let mdBranch: HTMLElement | null = md;
+  while (mdBranch && mdBranch.parentElement !== lca) {
+    mdBranch = mdBranch.parentElement;
+  }
+
+  let foldersBranch: HTMLElement | null = folders;
+  while (foldersBranch && foldersBranch.parentElement !== lca) {
+    foldersBranch = foldersBranch.parentElement;
+  }
+
+  if (mdBranch && foldersBranch && mdBranch !== foldersBranch) {
+    lca.setAttribute('data-cf-lca-container', 'true');
+    mdBranch.setAttribute('data-cf-readme-branch', 'true');
+    foldersBranch.setAttribute('data-cf-files-branch', 'true');
+
+    if (typeof ResizeObserver !== 'undefined' && observedReadmeBranch !== mdBranch) {
+      readmeResizeObserver?.disconnect();
+      readmeResizeObserver = new ResizeObserver(() => {
+        alignLanguagesWithFileBrowser(currentSettings);
+      });
+      readmeResizeObserver.observe(mdBranch);
+      observedReadmeBranch = mdBranch;
+    }
+  }
+}
+
+/**
+ * Tags the sidebar Languages <ul> so both CSS Modules (`ul[class*="languageList"]`)
+ * and older GitHub markup stack one language and its percentage per row without right gaps.
+ */
+function enhanceStackedLanguages(): void {
+  const headings = Array.from(document.querySelectorAll<HTMLElement>('h2, h3'));
+  const langHeading = headings.find(
+    (el) => el.textContent?.trim() === 'Languages'
+  );
+  const section =
+    langHeading?.closest<HTMLElement>('[class*="sidebarSection"], .BorderGrid-row, .BorderGrid-cell') ||
+    langHeading?.parentElement;
+
+  if (!section) return;
+  section.setAttribute('data-cf-lang-section', 'true');
+
+  const list = section.querySelector<HTMLElement>('ul');
+  if (list && !list.hasAttribute('data-cf-lang-list')) {
+    list.setAttribute('data-cf-lang-list', 'true');
+  }
+}
+
+/**
+ * Aligns the sidebar Languages section horizontally beside the File Browser
+ * when the README is prioritized above the File Browser on desktop two-column layouts.
+ */
+function alignLanguagesWithFileBrowser(settings: ExtensionSettings): void {
+  const langSection = document.querySelector<HTMLElement>('[data-cf-lang-section="true"]');
+  const filesAnchor =
+    document.querySelector<HTMLElement>('[data-cf-files-branch="true"]') ||
+    document.querySelector<HTMLElement>('.cf-miller-wrapper') ||
+    document.querySelector<HTMLElement>('table[aria-labelledby="folders-and-files"]') ||
+    document.getElementById('folders-and-files');
+
+  if (!langSection || !filesAnchor) return;
+
+  if (!settings.prioritizeReadme) {
+    if (langSection.hasAttribute('data-cf-lang-aligned')) {
+      langSection.style.marginTop = '';
+      langSection.removeAttribute('data-cf-lang-aligned');
+    }
+    if (filesAnchor.hasAttribute('data-cf-files-aligned')) {
+      filesAnchor.style.marginTop = '';
+      filesAnchor.removeAttribute('data-cf-files-aligned');
+    }
+    return;
+  }
+
+  const currentLangMargin =
+    parseFloat(window.getComputedStyle(langSection).marginTop || '0') || 0;
+  const currentFilesMargin =
+    parseFloat(window.getComputedStyle(filesAnchor).marginTop || '0') || 0;
+
+  const langRect = langSection.getBoundingClientRect();
+  const filesRect = filesAnchor.getBoundingClientRect();
+
+  // Only align when sidebar and main column are side-by-side (desktop two-column layout)
+  if (
+    filesRect.height === 0 ||
+    langRect.height === 0 ||
+    Math.abs(langRect.left - filesRect.left) < 80
+  ) {
+    if (langSection.hasAttribute('data-cf-lang-aligned')) {
+      langSection.style.marginTop = '';
+      langSection.removeAttribute('data-cf-lang-aligned');
+    }
+    if (filesAnchor.hasAttribute('data-cf-files-aligned')) {
+      filesAnchor.style.marginTop = '';
+      filesAnchor.removeAttribute('data-cf-files-aligned');
+    }
+    return;
+  }
+
+  const naturalLangTop = langRect.top + window.scrollY - currentLangMargin;
+  const naturalFilesTop = filesRect.top + window.scrollY - currentFilesMargin;
+  const delta = Math.round(naturalFilesTop - naturalLangTop);
+
+  if (delta >= 0) {
+    if (filesAnchor.hasAttribute('data-cf-files-aligned')) {
+      filesAnchor.style.marginTop = '';
+      filesAnchor.removeAttribute('data-cf-files-aligned');
+    }
+    if (Math.abs(currentLangMargin - delta) > 2) {
+      langSection.style.marginTop = `${delta}px`;
+      langSection.setAttribute('data-cf-lang-aligned', 'true');
+    }
+  } else {
+    const absDelta = Math.abs(delta);
+    if (langSection.hasAttribute('data-cf-lang-aligned')) {
+      langSection.style.marginTop = '';
+      langSection.removeAttribute('data-cf-lang-aligned');
+    }
+    if (Math.abs(currentFilesMargin - absDelta) > 2) {
+      filesAnchor.style.marginTop = `${absDelta}px`;
+      filesAnchor.setAttribute('data-cf-files-aligned', 'true');
+    }
+  }
+}
+
+function resolveReleaseCompareRef(branch: string | null | undefined): {
+  ref: string;
+  displayTarget: string;
+} {
+  const trimmed = (branch || '').trim();
+  const isCommitSha = /^[0-9a-f]{7,40}$/i.test(trimmed);
+  if (!trimmed || isCommitSha || /\s/.test(trimmed)) {
+    return { ref: 'HEAD', displayTarget: 'the default branch' };
+  }
+  return { ref: trimmed, displayTarget: trimmed };
+}
+
+/**
+ * Tags the sidebar Releases & About sections so `html[data-cf-releases-top="true"]`
+ * hoists Releases above About at the very top of the right sidebar, and attaches
+ * two clear, uniform actions directly beneath the Latest Release card:
+ *   1. Changelog (inline expandable preview + quiet link to full release & assets)
+ *   2. Compare (compare commits landed since this release tag)
+ */
+function enhanceReleasesSection(): void {
+  const headings = Array.from(document.querySelectorAll<HTMLElement>('h2, h3'));
+  const aboutHeading = headings.find((el) => el.textContent?.trim() === 'About');
+  const releasesHeading = headings.find((el) => {
+    const txt = el.textContent?.trim() || '';
+    return txt === 'Releases' || txt.startsWith('Releases ') || Boolean(el.querySelector('a[href$="/releases"]'));
+  });
+
+  const aboutSection =
+    aboutHeading?.closest<HTMLElement>('[class*="sidebarSection"], .BorderGrid-row, .BorderGrid-cell') ||
+    aboutHeading?.parentElement;
+  const releasesSection =
+    releasesHeading?.closest<HTMLElement>('[class*="sidebarSection"], .BorderGrid-row, .BorderGrid-cell') ||
+    releasesHeading?.parentElement;
+
+  if (!releasesSection || !releasesSection.parentElement) return;
+
+  const sidebarGrid = releasesSection.parentElement;
+  sidebarGrid.setAttribute('data-cf-sidebar-grid', 'true');
+  releasesSection.setAttribute('data-cf-releases-section', 'true');
+  if (aboutSection && aboutSection.parentElement === sidebarGrid) {
+    aboutSection.setAttribute('data-cf-about-section', 'true');
+  }
+
+  const tagLink = releasesSection.querySelector<HTMLAnchorElement>(
+    'a[href*="/releases/tag/"]:not(.cf-release-notes-full-link)'
+  );
+  if (!tagLink) return;
+
+  tagLink.setAttribute('data-cf-release-card', 'true');
+
+  if (releasesSection.querySelector('.cf-release-enhancements')) return;
+
+  const tagHref = tagLink.getAttribute('href') || '';
+  const tagMatch = tagHref.match(/^\/([^/]+)\/([^/]+)\/releases\/tag\/(.+)$/);
+  if (!tagMatch) return;
+
+  const owner = tagMatch[1];
+  const repo = tagMatch[2];
+  const rawTag = decodeURIComponent(tagMatch[3]);
+  const meta = resolveRepoMetadata();
+  const compareTarget = resolveReleaseCompareRef(meta?.branch);
+  const encodedRef = compareTarget.ref.split('/').map(encodeURIComponent).join('/');
+  const encodedTag = rawTag.split('/').map(encodeURIComponent).join('/');
+
+  const enhancements = document.createElement('div');
+  enhancements.className = 'cf-release-enhancements';
+
+  const changelogBtn = document.createElement('button');
+  changelogBtn.type = 'button';
+  changelogBtn.className = 'cf-release-action-btn';
+  changelogBtn.setAttribute('data-testid', 'cf-release-notes-toggle');
+  changelogBtn.setAttribute('aria-expanded', 'false');
+  changelogBtn.title = `Preview changelog for ${rawTag}`;
+  const notesIconSvg =
+    '<svg aria-hidden="true" width="13" height="13" viewBox="0 0 16 16" fill="currentColor"><path d="M0 1.75A.75.75 0 0 1 .75 1h4.253c1.227 0 2.317.59 3 1.501A3.743 3.743 0 0 1 11.006 1h4.245a.75.75 0 0 1 .75.75v10.5a.75.75 0 0 1-.75.75h-4.507a2.25 2.25 0 0 0-1.591.659l-.622.621a.75.75 0 0 1-1.06 0l-.622-.621A2.25 2.25 0 0 0 5.258 13H.75a.75.75 0 0 1-.75-.75Zm7.251 10.324.004-5.073-.002-2.253A2.25 2.25 0 0 0 5.003 2.5H1.5v9h3.757a3.75 3.75 0 0 1 1.994.574ZM8.755 4.75l-.004 7.322a3.752 3.752 0 0 1 1.992-.572H14.5v-9h-3.495a2.25 2.25 0 0 0-2.25 2.25Z"></path></svg>';
+  const changelogLabel = document.createElement('span');
+  changelogLabel.textContent = 'Changelog';
+  changelogBtn.innerHTML = notesIconSvg;
+  changelogBtn.appendChild(changelogLabel);
+
+  const compareLink = document.createElement('a');
+  compareLink.className = 'cf-release-action-btn';
+  compareLink.setAttribute('data-testid', 'cf-release-compare-link');
+  compareLink.href = `/${owner}/${repo}/compare/${encodedTag}...${encodedRef}`;
+  compareLink.title = `Compare commits on ${compareTarget.displayTarget} since ${rawTag}`;
+  compareLink.innerHTML =
+    '<svg aria-hidden="true" width="13" height="13" viewBox="0 0 16 16" fill="currentColor"><path d="M9.573.677 7.177 3.073a.25.25 0 0 0 0 .354l2.396 2.396A.25.25 0 0 0 10 5.646V4h1a1 1 0 0 1 1 1v5.628a2.251 2.251 0 1 0 1.5 0V5A2.5 2.5 0 0 0 11 2.5h-1V.854a.25.25 0 0 0-.427-.177ZM6 12v-1.646a.25.25 0 0 1 .427-.177l2.396 2.396a.25.25 0 0 1 0 .354l-2.396 2.396A.25.25 0 0 1 6 15.146V13.5H5A2.5 2.5 0 0 1 2.5 11V5.372a2.25 2.25 0 1 1 1.5 0V11a1 1 0 0 0 1 1Zm6.75 0a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5ZM4 3.25a.75.75 0 1 0-1.5 0 .75.75 0 0 0 1.5 0Z"></path></svg><span>Compare</span>';
+
+  const drawer = document.createElement('div');
+  drawer.className = 'cf-release-notes-drawer';
+  drawer.setAttribute('data-testid', 'cf-release-notes-drawer');
+  drawer.setAttribute('data-cf-drawer-state', 'closed');
+
+  const drawerBody = document.createElement('div');
+  drawerBody.className = 'cf-release-notes-body';
+
+  const drawerFooter = document.createElement('div');
+  drawerFooter.className = 'cf-release-notes-footer';
+  const fullReleaseLink = document.createElement('a');
+  fullReleaseLink.className = 'cf-release-notes-full-link';
+  fullReleaseLink.href = tagHref;
+  fullReleaseLink.textContent = 'Full release & assets ↗';
+  drawerFooter.appendChild(fullReleaseLink);
+
+  drawer.appendChild(drawerBody);
+  drawer.appendChild(drawerFooter);
+
+  type DrawerState = 'closed' | 'loading' | 'open';
+  const drawerMachine: { state: DrawerState; cachedSummary: string | null } = {
+    state: 'closed',
+    cachedSummary: null,
+  };
+
+  const getDrawerState = (): DrawerState => drawerMachine.state;
+
+  const setDrawerState = (next: DrawerState): void => {
+    drawerMachine.state = next;
+    drawer.setAttribute('data-cf-drawer-state', next);
+    const isExpanded = next !== 'closed';
+    changelogBtn.setAttribute('aria-expanded', String(isExpanded));
+    changelogBtn.setAttribute('aria-label', isExpanded ? 'Hide changelog' : 'Show changelog');
+    changelogLabel.textContent = 'Changelog';
+  };
+
+  changelogBtn.addEventListener('click', async () => {
+    if (getDrawerState() !== 'closed') {
+      setDrawerState('closed');
+      requestAnimationFrame(() => alignLanguagesWithFileBrowser(currentSettings));
+      return;
+    }
+
+    if (drawerMachine.cachedSummary !== null) {
+      drawerBody.textContent = drawerMachine.cachedSummary;
+      setDrawerState('open');
+      requestAnimationFrame(() => alignLanguagesWithFileBrowser(currentSettings));
+      return;
+    }
+
+    drawerBody.textContent = `Loading changelog for ${rawTag}…`;
+    setDrawerState('loading');
+
+    try {
+      const res = await fetch(tagHref, { credentials: 'same-origin' });
+      if (res.ok) {
+        const html = await res.text();
+        const doc = new DOMParser().parseFromString(html, 'text/html');
+        const mdBody = doc.querySelector('.markdown-body');
+        const text = mdBody?.textContent?.trim();
+        drawerMachine.cachedSummary = text
+          ? text.slice(0, 600) + (text.length > 600 ? '…' : '')
+          : `No inline notes found for ${rawTag}.`;
+      } else {
+        drawerMachine.cachedSummary = `Could not preview notes for ${rawTag}.`;
+      }
+    } catch {
+      drawerMachine.cachedSummary = `Could not preview notes for ${rawTag}.`;
+    }
+
+    if (getDrawerState() === 'loading') {
+      drawerBody.textContent = drawerMachine.cachedSummary;
+      setDrawerState('open');
+      requestAnimationFrame(() => alignLanguagesWithFileBrowser(currentSettings));
+    }
+  });
+
+  enhancements.appendChild(changelogBtn);
+  enhancements.appendChild(compareLink);
+
+  // Place controls + drawer immediately beneath the Latest Release card (above "+ N releases")
+  tagLink.insertAdjacentElement('afterend', enhancements);
+  enhancements.insertAdjacentElement('afterend', drawer);
+}
+
+/**
+ * In the Fork submenu beside the Fork button, ensures there is always a direct link
+ * to the repository's list of forks (`/<owner>/<repo>/forks`) instead of going all the way
+ * to the About section, and replaces any redundant "Create a new fork" item.
+ */
+function replaceForkSubmenuCreateWithForksList(): void {
+  const meta = resolveRepoMetadata();
+  if (!meta) return;
+
+  const forksUrl = `/${meta.owner}/${meta.repo}/forks`;
+
+  const forkBtn = document.querySelector<HTMLElement>(
+    '#fork-button, [data-testid="fork-button"], a[href$="/fork"].btn-with-count'
+  );
+  const counterEl =
+    forkBtn?.querySelector<HTMLElement>('[data-component="CounterLabel"], .Counter') ||
+    document.querySelector<HTMLElement>(
+      '#repo-network-counter, a[href$="/forks"] strong, a[href$="/network/members"] strong'
+    );
+  const forkCount = counterEl?.textContent?.trim() || '';
+  const forksLabel = forkCount ? `List of forks (${forkCount})` : 'List of forks';
+
+  const createForksListItemElement = (existingClassName?: string): HTMLAnchorElement => {
+    const link = document.createElement('a');
+    link.className = existingClassName
+      ? `${existingClassName} cf-fork-submenu-item`
+      : 'SelectMenu-item wb-break-word cf-fork-submenu-item';
+    link.href = forksUrl;
+    link.setAttribute('role', 'menuitem');
+    link.setAttribute('data-cf-forks-list-link', 'true');
+    link.setAttribute('data-testid', 'cf-forks-list-submenu-link');
+    link.title = `View list of forks for ${meta.owner}/${meta.repo}`;
+
+    const iconSpan = document.createElement('span');
+    iconSpan.className = 'cf-fork-submenu-icon';
+    iconSpan.innerHTML =
+      '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M5 5.372v.878c0 .414.336.75.75.75h4.5a.75.75 0 0 0 .75-.75v-.878a2.25 2.25 0 1 1 1.5 0v.878a2.25 2.25 0 0 1-2.25 2.25h-1.5v2.128a2.251 2.251 0 1 1-1.5 0V8.5h-1.5A2.25 2.25 0 0 1 3.5 6.25v-.878a2.25 2.25 0 1 1 1.5 0ZM5 3.25a.75.75 0 1 0-1.5 0 .75.75 0 0 0 1.5 0Zm6.75.75a.75.75 0 1 0 0-1.5.75.75 0 0 0 0 1.5Zm-3 8.75a.75.75 0 1 0-1.5 0 .75.75 0 0 0 1.5 0Z"></path></svg>';
+
+    const textCol = document.createElement('span');
+    textCol.className = 'cf-fork-submenu-text';
+
+    const titleSpan = document.createElement('span');
+    titleSpan.className = 'cf-fork-submenu-title';
+    titleSpan.textContent = forksLabel;
+
+    const subSpan = document.createElement('span');
+    subSpan.className = 'cf-fork-submenu-sub';
+    subSpan.textContent = `Browse all forks of ${meta.owner}/${meta.repo}`;
+
+    textCol.appendChild(titleSpan);
+    textCol.appendChild(subSpan);
+    link.appendChild(iconSpan);
+    link.appendChild(textCol);
+
+    // Use capture phase so React/Primer menu handlers cannot intercept or prevent navigation
+    link.addEventListener(
+      'click',
+      (e) => {
+        e.stopPropagation();
+        window.location.href = forksUrl;
+      },
+      true
+    );
+
+    return link;
+  };
+
+  // 1. Replace any redundant "Create a new fork" / "Create new fork" item inside GitHub's Fork submenu
+  const candidates = Array.from(
+    document.querySelectorAll<HTMLElement>(
+      [
+        'details a[href$="/fork"]',
+        'details a[href*="/fork?"]',
+        'details-menu a[href$="/fork"]',
+        'details-menu a[href*="/fork?"]',
+        '.SelectMenu a[href$="/fork"]',
+        '.SelectMenu a[href*="/fork?"]',
+        '[role="menu"] a[href$="/fork"]',
+        '[role="menu"] a[href*="/fork?"]',
+        'a[role="menuitem"]',
+        'button[role="menuitem"]',
+        '.SelectMenu-item',
+        '[class*="ActionList"] a',
+        '[class*="ActionList"] button',
+        '#my-forks-menu a',
+        '#my-forks-menu button',
+      ].join(', ')
+    )
+  );
+
+  for (const el of candidates) {
+    if (
+      el.id === 'fork-button' ||
+      el.getAttribute('data-testid') === 'fork-button' ||
+      el.closest('#fork-button, [data-testid="fork-button"]')
+    ) {
+      continue;
+    }
+    if (el.hasAttribute('data-cf-forks-list-link') || el.closest('[data-cf-forks-list-link="true"]')) {
+      continue;
+    }
+
+    const rawText = (el.textContent || '').replace(/\s+/g, ' ').trim();
+    const href = el.getAttribute('href') || '';
+    const isCreateForkText = /create\s+(a\s+)?new\s+fork/i.test(rawText);
+    const isForkHrefInMenu =
+      Boolean(
+        el.closest('details, details-menu, .SelectMenu, [role="menu"], [class*="ActionList"]')
+      ) && /\/fork(\?|$)/.test(href);
+
+    if (!isCreateForkText && !isForkHrefInMenu) {
+      continue;
+    }
+
+    const menuContainer = el.closest<HTMLElement>(
+      '.SelectMenu-modal, details-menu, [role="menu"], [class*="ActionList"], .cf-fork-submenu-dropdown'
+    );
+    if (menuContainer?.querySelector('[data-cf-forks-list-link="true"]')) {
+      el.remove();
+      continue;
+    }
+
+    const replacement = createForksListItemElement(el.className);
+    el.replaceWith(replacement);
+  }
+
+  // 2. Also ensure any native Fork submenu container (#my-forks-menu, details-menu[src*="my_forks"],
+  // or overlay controlled by the Fork caret button) always contains the "List of forks" link even before
+  // <include-fragment> finishes loading or if GitHub didn't render a "Create a new fork" item.
+  const forkParent = (forkBtn?.parentElement || forkBtn?.closest<HTMLElement>('li')) ?? null;
+  const nativeTriggers = forkParent
+    ? Array.from(
+        forkParent.querySelectorAll<HTMLElement>(
+          'details:not(.cf-fork-submenu-details), summary:not(.cf-fork-submenu-summary), button[aria-haspopup], [data-component="IconButton"]'
+        )
+      ).filter((el) => el !== forkBtn && !forkBtn?.contains(el))
+    : [];
+
+  const nativeMenus = new Set<HTMLElement>();
+  document
+    .querySelectorAll<HTMLElement>(
+      '#my-forks-menu .SelectMenu-modal, details-menu[src*="my_forks"] .SelectMenu-modal, details-menu[src*="my_forks"]'
+    )
+    .forEach((m) => nativeMenus.add(m));
+
+  nativeTriggers.forEach((trigger) => {
+    if (!trigger.hasAttribute('data-cf-fork-trigger-bound')) {
+      trigger.setAttribute('data-cf-fork-trigger-bound', 'true');
+      trigger.addEventListener('click', () => {
+        setTimeout(replaceForkSubmenuCreateWithForksList, 20);
+        setTimeout(replaceForkSubmenuCreateWithForksList, 100);
+        setTimeout(replaceForkSubmenuCreateWithForksList, 250);
+      });
+    }
+    const controlsId = trigger.getAttribute('aria-controls');
+    if (controlsId) {
+      const controlledEl = document.getElementById(controlsId);
+      if (controlledEl) {
+        const list =
+          controlledEl.querySelector<HTMLElement>('[role="menu"], [class*="ActionList"], .SelectMenu-modal') ||
+          controlledEl;
+        nativeMenus.add(list);
+      }
+    }
+    const parentDetails = trigger.closest('details');
+    if (parentDetails) {
+      const modal =
+        parentDetails.querySelector<HTMLElement>('.SelectMenu-modal, details-menu, [role="menu"]');
+      if (modal) nativeMenus.add(modal);
+    }
+  });
+
+  nativeMenus.forEach((menuEl) => {
+    if (!menuEl.querySelector('[data-cf-forks-list-link="true"]')) {
+      const item = createForksListItemElement();
+      if (menuEl.tagName.toLowerCase() === 'ul') {
+        const li = document.createElement('li');
+        li.setAttribute('role', 'none');
+        li.appendChild(item);
+        menuEl.appendChild(li);
+      } else {
+        menuEl.appendChild(item);
+      }
+    }
+  });
+
+  // 3. If the Fork button has NO separate submenu trigger beside it (e.g., signed-out view or when
+  // the user has 0 existing forks of the repo), mount a split-button submenu caret right beside the Fork button.
+  if (!forkBtn || !forkParent || nativeTriggers.length > 0) return;
+
+  let customDetails = forkParent.querySelector<HTMLDetailsElement>('.cf-fork-submenu-details');
+  if (!customDetails) {
+    forkParent.setAttribute('data-cf-fork-split', 'true');
+
+    customDetails = document.createElement('details');
+    customDetails.className = 'cf-fork-submenu-details';
+    customDetails.setAttribute('data-testid', 'cf-fork-submenu');
+
+    const summary = document.createElement('summary');
+    summary.className = 'cf-fork-submenu-summary';
+    summary.setAttribute('aria-label', 'Fork submenu');
+    summary.title = 'Open Fork submenu';
+    summary.innerHTML =
+      '<svg aria-hidden="true" width="12" height="12" viewBox="0 0 16 16" fill="currentColor"><path d="m4.427 7.427 3.396 3.396a.25.25 0 0 0 .354 0l3.396-3.396A.25.25 0 0 0 11.396 7H4.604a.25.25 0 0 0-.177.427Z"></path></svg>';
+
+    const dropdown = document.createElement('div');
+    dropdown.className = 'cf-fork-submenu-dropdown';
+    dropdown.setAttribute('role', 'menu');
+
+    dropdown.appendChild(createForksListItemElement('cf-fork-submenu-item'));
+
+    customDetails.appendChild(summary);
+    customDetails.appendChild(dropdown);
+    forkBtn.after(customDetails);
+  } else {
+    const existingLink = customDetails.querySelector<HTMLAnchorElement>(
+      'a[data-cf-forks-list-link="true"]'
+    );
+    if (existingLink) {
+      existingLink.href = forksUrl;
+      const titleSpan = existingLink.querySelector<HTMLElement>('.cf-fork-submenu-title');
+      if (titleSpan) titleSpan.textContent = forksLabel;
+    }
+  }
+}
+
+const originalControlLocation = new WeakMap<
+  HTMLElement,
+  { parent: HTMLElement; nextSibling: Node | null }
+>();
+
+function rememberOriginalLocation(el: HTMLElement): void {
+  if (!originalControlLocation.has(el) && el.parentElement) {
+    originalControlLocation.set(el, {
+      parent: el.parentElement,
+      nextSibling: el.nextSibling,
+    });
+  }
+}
+
+function restoreMovedControlsFromWrapper(wrapper: Element): void {
+  const movedNodes = Array.from(
+    wrapper.querySelectorAll<HTMLElement>('[data-cf-moved-gotofile="true"], [data-cf-moved-addfile="true"]')
+  );
+  for (const node of movedNodes) {
+    const loc = originalControlLocation.get(node);
+    if (loc && loc.parent.isConnected) {
+      if (loc.nextSibling && loc.nextSibling.parentNode === loc.parent) {
+        loc.parent.insertBefore(node, loc.nextSibling);
+      } else {
+        loc.parent.appendChild(node);
+      }
+    }
+  }
+}
+
+function removeMillerWrapperSafely(wrapper: Element): void {
+  restoreMovedControlsFromWrapper(wrapper);
+  wrapper.remove();
+}
+
+let hydrationFallbackTimer: ReturnType<typeof setTimeout> | null = null;
+let hydrationTimedOut = false;
+
+/**
+ * Checks whether GitHub's `<react-app app-name="code-view">` is still in the middle
+ * of initial SSR hydration (before it adds `class="loaded"`). Mutating DOM nodes inside
+ * `<react-app>` before hydration completes causes React 18 to discard and re-render the
+ * subtree. Waiting ~100ms for `class="loaded"` keeps React fibers and event handlers intact.
+ */
+function isReactAppHydrating(): boolean {
+  if (hydrationTimedOut) return false;
+  const reactApp = document.querySelector<HTMLElement>(
+    'react-app[app-name="code-view"], react-app[data-ssr="true"]'
+  );
+  if (!reactApp) return false;
+  if (reactApp.classList.contains('loaded')) return false;
+
+  const dirContent = document.querySelector<HTMLElement>('[data-testid="directory-content"]');
+  if (dirContent && Object.keys(dirContent).some((k) => k.startsWith('__reactFiber$'))) {
+    return false;
+  }
+
+  if (!hydrationFallbackTimer) {
+    hydrationFallbackTimer = setTimeout(() => {
+      hydrationTimedOut = true;
+      hydrationFallbackTimer = null;
+      runDomPass();
+    }, 900);
+  }
+  return true;
+}
+
+/**
+ * Moves the green "Code" button to the right of the "Star" button in the repository header actions bar.
+ */
+function moveGreenCodeButtonBesideStar(): void {
+  if (isReactAppHydrating()) return;
+
+  const actionsUl = document.querySelector<HTMLElement>(
+    'ul[data-testid="repo-header-actions"], ul.pagehead-actions, #repository-details-container ul, ul[class*="Actions"]'
+  );
+  if (!actionsUl) return;
+
+  const starEl = actionsUl.querySelector<HTMLElement>(
+    '[data-testid="star-button"], .starring-container, button[aria-label*="star" i], a[aria-label*="star" i], form.starred, form.unstarred'
+  );
+  const starLi =
+    starEl?.closest<HTMLElement>('li') ||
+    (actionsUl.querySelector<HTMLElement>('li:last-of-type') ?? null);
+  if (!starLi) return;
+
+  // Find the green primary "Code" button in the main repository view
+  const codeBtn =
+    Array.from(
+      document.querySelectorAll<HTMLElement>(
+        'button[data-variant="primary"], button.btn-primary, button[class*="Button--primary"], summary.btn-primary'
+      )
+    ).find((el) => {
+      if (el.closest('.cf-header-code-li')) return false;
+      const txt = (el.textContent || '').replace(/\s+/g, ' ').trim();
+      return txt === 'Code' || txt.startsWith('Code ') || Boolean(el.querySelector('.octicon-code'));
+    }) ||
+    document.querySelector<HTMLElement>('get-repo:not(.cf-header-code-li get-repo)');
+
+  if (!codeBtn) return;
+
+  const codeNodeToMove =
+    codeBtn.closest<HTMLElement>('get-repo, details') || codeBtn;
+
+  if (codeNodeToMove.closest('.cf-header-code-li')) return;
+
+  let codeLi = actionsUl.querySelector<HTMLElement>('.cf-header-code-li');
+  if (!codeLi) {
+    codeLi = document.createElement('li');
+    codeLi.className = 'cf-header-code-li';
+    codeLi.setAttribute('data-testid', 'cf-header-code-li');
+  } else {
+    codeLi.innerHTML = '';
+  }
+
+  if (codeBtn.tagName.toLowerCase() === 'button') {
+    codeBtn.setAttribute('data-size', 'small');
+  }
+
+  codeLi.appendChild(codeNodeToMove);
+  starLi.after(codeLi);
+}
+
+/**
+ * Moves the "Go to file" search box and the "Add file" button into our Miller Columns file browser header.
+ */
+function moveFileControlsIntoFileBrowser(): void {
+  if (isReactAppHydrating()) return;
+
+  const millerHeaderControls = document.querySelector<HTMLElement>(
+    '.cf-miller-wrapper .cf-miller-header-controls'
+  );
+  if (!millerHeaderControls) return;
+
+  const meta = resolveRepoMetadata();
+
+  // 1. Move GitHub's native "Go to file" search box into .cf-miller-header-controls
+  const goToFileInput = document.querySelector<HTMLInputElement>(
+    'input[aria-label*="Go to file" i], input[placeholder*="Go to file" i], [data-testid="file-finder-input"]'
+  );
+
+  if (goToFileInput && !millerHeaderControls.contains(goToFileInput)) {
+    const goToFileWidget =
+      goToFileInput.closest<HTMLElement>('[class*="FileResultsList"]') ||
+      goToFileInput.closest<HTMLElement>('[class*="FilesSearchBox"]') ||
+      goToFileInput.closest<HTMLElement>('[data-component="TextInput"]') ||
+      goToFileInput.parentElement;
+
+    if (goToFileWidget) {
+      rememberOriginalLocation(goToFileWidget);
+      millerHeaderControls.querySelector('.cf-fallback-gotofile')?.remove();
+      goToFileWidget.setAttribute('data-cf-moved-gotofile', 'true');
+      millerHeaderControls.insertBefore(goToFileWidget, millerHeaderControls.firstChild);
+    }
+  } else if (!goToFileInput && !millerHeaderControls.querySelector('[data-cf-moved-gotofile], .cf-fallback-gotofile') && meta) {
+    const fallbackBox = document.createElement('div');
+    fallbackBox.className = 'cf-fallback-gotofile';
+    fallbackBox.setAttribute('data-testid', 'cf-fallback-gotofile');
+
+    const input = document.createElement('input');
+    input.type = 'search';
+    input.placeholder = 'Go to file';
+    input.setAttribute('aria-label', 'Go to file');
+    input.className = 'cf-gotofile-input';
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        const encodedBranch = meta.branch.split('/').map(encodeURIComponent).join('/');
+        window.location.href = `/${meta.owner}/${meta.repo}/find/${encodedBranch}`;
+      }
+    });
+
+    fallbackBox.appendChild(input);
+    millerHeaderControls.insertBefore(fallbackBox, millerHeaderControls.firstChild);
+  }
+
+  // Hide any duplicate narrow-viewport "Go to file" button or empty kebab overflow left behind outside our file browser
+  document
+    .querySelectorAll<HTMLElement>('button, a[data-hotkey="t"]')
+    .forEach((el) => {
+      if (millerHeaderControls.contains(el)) return;
+      const txt = (el.textContent || '').replace(/\s+/g, ' ').trim();
+      if (txt === 'Go to file') {
+        const wrapper = el.parentElement;
+        if (wrapper && wrapper.children.length === 1) {
+          wrapper.setAttribute('data-cf-hidden-dup', 'true');
+        } else {
+          el.setAttribute('data-cf-hidden-dup', 'true');
+        }
+      }
+    });
+
+  // 2. Move GitHub's native "Add file" button into .cf-miller-header-controls (or provide native-styled Add file dropdown)
+  const nativeAddFileEl = Array.from(
+    document.querySelectorAll<HTMLElement>(
+      'button, summary, [data-testid="add-file-button"]'
+    )
+  ).find((el) => {
+    if (millerHeaderControls.contains(el)) return false;
+    const txt = (el.textContent || '').replace(/\s+/g, ' ').trim();
+    return /^Add file$/i.test(txt);
+  });
+
+  if (nativeAddFileEl) {
+    const addFileNodeToMove =
+      nativeAddFileEl.closest<HTMLElement>('details, action-menu') || nativeAddFileEl;
+    rememberOriginalLocation(addFileNodeToMove);
+    millerHeaderControls.querySelector('.cf-add-file-details')?.remove();
+    addFileNodeToMove.setAttribute('data-cf-moved-addfile', 'true');
+    if (nativeAddFileEl.tagName.toLowerCase() === 'button') {
+      nativeAddFileEl.setAttribute('data-size', 'small');
+    }
+    millerHeaderControls.appendChild(addFileNodeToMove);
+  } else if (
+    meta &&
+    !millerHeaderControls.querySelector('[data-cf-moved-addfile], .cf-add-file-details')
+  ) {
+    const encodedBranch = meta.branch.split('/').map(encodeURIComponent).join('/');
+    const addDetails = document.createElement('details');
+    addDetails.className = 'cf-add-file-details';
+    addDetails.setAttribute('data-testid', 'cf-add-file-menu');
+
+    const summary = document.createElement('summary');
+    summary.className = 'cf-add-file-summary';
+    summary.setAttribute('aria-label', 'Add file');
+    summary.innerHTML =
+      '<span>Add file</span><svg aria-hidden="true" width="12" height="12" viewBox="0 0 16 16" fill="currentColor"><path d="m4.427 7.427 3.396 3.396a.25.25 0 0 0 .354 0l3.396-3.396A.25.25 0 0 0 11.396 7H4.604a.25.25 0 0 0-.177.427Z"></path></svg>';
+
+    const dropdown = document.createElement('div');
+    dropdown.className = 'cf-add-file-dropdown';
+    dropdown.setAttribute('role', 'menu');
+
+    const createLink = document.createElement('a');
+    createLink.className = 'cf-add-file-item';
+    createLink.setAttribute('role', 'menuitem');
+    createLink.setAttribute('data-cf-addfile-action', 'new');
+    createLink.href = `/${meta.owner}/${meta.repo}/new/${encodedBranch}`;
+    createLink.textContent = 'Create new file';
+
+    const uploadLink = document.createElement('a');
+    uploadLink.className = 'cf-add-file-item';
+    uploadLink.setAttribute('role', 'menuitem');
+    uploadLink.setAttribute('data-cf-addfile-action', 'upload');
+    uploadLink.href = `/${meta.owner}/${meta.repo}/upload/${encodedBranch}`;
+    uploadLink.textContent = 'Upload files';
+
+    dropdown.appendChild(createLink);
+    dropdown.appendChild(uploadLink);
+    addDetails.appendChild(summary);
+    addDetails.appendChild(dropdown);
+    millerHeaderControls.appendChild(addDetails);
+  }
+}
+
+interface RepoContext {
+  owner: string;
+  repo: string;
+  branch: string;
+  treeBaseUrl: string;
+  blobBaseUrl: string;
+  rootEntries: TreeEntry[];
+}
+
+// Per-folder cache keyed by folder URL
+const folderEntriesCache = new Map<string, TreeEntry[]>();
+let lastObservedPathname = typeof window !== 'undefined' ? window.location.pathname : '';
+
+function findRootFilesTable(): HTMLElement | null {
+  return (
+    document.querySelector<HTMLElement>('table[aria-labelledby="folders-and-files"]') ||
+    document.querySelector<HTMLElement>('[data-testid="directory-content"] table')
+  );
+}
+
+/**
+ * Detects whether the current GitHub page is a subdirectory Tree view or Blob view
+ * (with the left file tree sidebar) vs. the Repository Root overview (including `/<owner>/<repo>/tree/<branch>`).
+ */
+function isInTreeView(): boolean {
+  const treeSidebar = document.querySelector<HTMLElement>(
+    '#repos-file-tree, #repos-file-tree-sidebar, [data-testid="repos-file-tree-container"], nav[aria-label="File Tree Navigation"]'
+  );
+  if (treeSidebar) {
+    return true;
+  }
+
+  if (/^\/[^/]+\/[^/]+\/blob\//.test(window.location.pathname)) {
+    return true;
+  }
+
+  const table = findRootFilesTable();
+  if (table) {
+    if (
+      table.querySelector('[data-testid="up-tree"], a[aria-label="Parent directory"]') ||
+      Array.from(table.querySelectorAll('tbody tr a')).some((a) => a.textContent?.trim() === '..')
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  return false;
+}
+
+/**
+ * Resolves repository owner, repo, and branch from embeddedData, branch picker, or URL.
+ */
+function resolveRepoMetadata(): {
+  owner: string;
+  repo: string;
+  branch: string;
+  treeBaseUrl: string;
+  blobBaseUrl: string;
+} | null {
+  const pathParts = window.location.pathname.split('/').filter(Boolean);
+  if (pathParts.length < 2) return null;
+  const [owner, repo] = pathParts;
+
+  let branch = '';
+  const embedded = document.querySelector(
+    'script[data-target="react-app.embeddedData"]'
+  )?.textContent;
+  if (embedded) {
+    try {
+      const parsed = JSON.parse(embedded);
+      const p = parsed?.payload || {};
+      const refInfo =
+        p.refInfo ||
+        p.codeViewTreeRoute?.refInfo ||
+        p.codeViewLayoutRoute?.refInfo ||
+        p.codeViewRepoRoute?.refInfo;
+      if (refInfo?.name && typeof refInfo.name === 'string') {
+        branch = refInfo.name;
+      }
+    } catch {
+      // Fallback below
+    }
+  }
+
+  if (!branch) {
+    const branchBtn = document.querySelector<HTMLElement>(
+      '#repos-file-tree button[id*="ref-picker"], #ref-picker-repos-header-ref-selector, [data-hotkey="w"]'
+    );
+    const btnText = branchBtn?.textContent?.trim();
+    if (btnText) branch = btnText;
+  }
+
+  if (!branch) {
+    branch = pathParts[3] ? decodeURIComponent(pathParts[3]) : 'main';
+  }
+
+  const encodedBranch = branch.split('/').map(encodeURIComponent).join('/');
+  return {
+    owner,
+    repo,
+    branch,
+    treeBaseUrl: `/${owner}/${repo}/tree/${encodedBranch}/`,
+    blobBaseUrl: `/${owner}/${repo}/blob/${encodedBranch}/`,
+  };
+}
+
+/**
+ * Extracts repository context and root entries from the live GitHub file table
+ * and embeddedData payload on the repository root page.
+ */
+function parseRepoContextFromTable(table: HTMLElement): RepoContext | null {
+  const meta = resolveRepoMetadata();
+  if (!meta) return null;
+
+  let { owner, repo, branch, treeBaseUrl, blobBaseUrl } = meta;
+
+  const rows = Array.from(table.querySelectorAll<HTMLTableRowElement>('tbody tr'));
+  const seen = new Set<string>();
+  const rootEntries: TreeEntry[] = [];
+
+  for (const row of rows) {
+    if (row.getAttribute('data-testid') === 'view-all-files-row') continue;
+    const links = Array.from(
+      row.querySelectorAll<HTMLAnchorElement>('a[href*="/tree/"], a[href*="/blob/"]')
+    );
+    const link = links.find((a) => {
+      const txt = a.textContent?.trim();
+      return Boolean(txt && txt !== '..');
+    });
+    if (!link) continue;
+
+    const rawHref = link.getAttribute('href') || '';
+    const href = rawHref.replace(/^https?:\/\/github\.com/, '');
+    const visibleName = link.textContent?.trim() || '';
+    if (!href || !visibleName || visibleName === '..') continue;
+
+    const typeMatch = href.match(/^\/([^/]+)\/([^/]+)\/(tree|blob)\/(.+)$/);
+    if (!typeMatch) continue;
+
+    const itemType: 'dir' | 'file' = typeMatch[3] === 'tree' ? 'dir' : 'file';
+    const refAndPath = typeMatch[4];
+
+    let itemPath = visibleName;
+    const decodedRefAndPath = decodeURIComponent(refAndPath);
+    if (decodedRefAndPath.endsWith(`/${visibleName}`)) {
+      branch = decodedRefAndPath.slice(0, decodedRefAndPath.length - visibleName.length - 1);
+      itemPath = visibleName;
+    } else {
+      const slashIdx = decodedRefAndPath.indexOf('/');
+      if (slashIdx !== -1) {
+        branch = decodedRefAndPath.slice(0, slashIdx);
+        itemPath = decodedRefAndPath.slice(slashIdx + 1);
+      }
+    }
+
+    const encodedBranch = branch.split('/').map(encodeURIComponent).join('/');
+    treeBaseUrl = `/${owner}/${repo}/tree/${encodedBranch}/`;
+    blobBaseUrl = `/${owner}/${repo}/blob/${encodedBranch}/`;
+
+    if (seen.has(itemPath)) continue;
+    seen.add(itemPath);
+
+    rootEntries.push({
+      name: visibleName,
+      path: itemPath,
+      type: itemType,
+      url: href,
+    });
+  }
+
+  // Also merge root entries from embeddedData if present (ensures repos with "View all files"
+  // truncation still include all root directories and files).
+  const embedded = document.querySelector(
+    'script[data-target="react-app.embeddedData"]'
+  )?.textContent;
+  if (embedded) {
+    try {
+      const parsed = JSON.parse(embedded);
+      const p = parsed?.payload || {};
+      const routePath = p.codeViewTreeRoute?.path || p.codeViewRepoRoute?.path || '';
+      if (!routePath || routePath === '/') {
+        const tempCtx: RepoContext = {
+          owner,
+          repo,
+          branch,
+          treeBaseUrl,
+          blobBaseUrl,
+          rootEntries: [],
+        };
+        const fromPayload = extractTreeItemsFromPayload(parsed, tempCtx, '');
+        if (fromPayload) {
+          for (const item of fromPayload) {
+            if (!seen.has(item.path)) {
+              seen.add(item.path);
+              rootEntries.push(item);
+            }
+          }
+        }
+      }
+    } catch {
+      // Ignore malformed JSON
+    }
+  }
+
+  if (rootEntries.length === 0) return null;
+  rootEntries.sort((a, b) => {
+    if (a.type !== b.type) return a.type === 'dir' ? -1 : 1;
+    return a.name.localeCompare(b.name);
+  });
+
+  return { owner, repo, branch, treeBaseUrl, blobBaseUrl, rootEntries };
+}
+
+/**
+ * Extracts tree items from a GitHub JSON payload or embeddedData object.
+ */
+function extractTreeItemsFromPayload(
+  data: unknown,
+  repoCtx: RepoContext,
+  parentPath: string
+): TreeEntry[] | null {
+  const payload =
+    (data as { payload?: Record<string, unknown> })?.payload ||
+    (data as Record<string, unknown>);
+  if (!payload || typeof payload !== 'object') return null;
+
+  const treeObj =
+    (payload.tree as { items?: unknown[] }) ||
+    ((payload.codeViewTreeRoute as Record<string, unknown>)?.tree as { items?: unknown[] }) ||
+    ((payload.codeViewLayoutRoute as Record<string, unknown>)?.tree as { items?: unknown[] }) ||
+    ((payload.codeViewRepoRoute as Record<string, unknown>)?.tree as { items?: unknown[] });
+
+  const rawItems = treeObj?.items;
+  if (!Array.isArray(rawItems) || rawItems.length === 0) return null;
+
+  const entries: TreeEntry[] = rawItems.map((raw) => {
+    const it = raw as { name?: string; path?: string; contentType?: string };
+    const isDir =
+      it.contentType === 'directory' ||
+      it.contentType === 'submodule' ||
+      it.contentType === 'symlink_directory';
+    const name = it.name || (it.path ? it.path.split('/').pop()! : 'unknown');
+    const fullPath =
+      it.path && (!parentPath || it.path.startsWith(`${parentPath}/`))
+        ? it.path
+        : parentPath
+          ? `${parentPath}/${name}`
+          : name;
+    const encodedPath = fullPath.split('/').map(encodeURIComponent).join('/');
+    return {
+      name,
+      path: fullPath,
+      type: isDir ? 'dir' : 'file',
+      url: (isDir ? repoCtx.treeBaseUrl : repoCtx.blobBaseUrl) + encodedPath,
+    };
+  });
+
+  entries.sort((a, b) => {
+    if (a.type !== b.type) return a.type === 'dir' ? -1 : 1;
+    return a.name.localeCompare(b.name);
+  });
+
+  return entries;
+}
+
+/**
+ * Fetches children of a directory using same-origin GitHub endpoints first
+ * (works on Private & Public repos with session cookies), with HTML & API fallbacks.
+ */
+async function fetchDirectoryChildren(
+  dirEntry: TreeEntry,
+  repoCtx: RepoContext
+): Promise<TreeEntry[]> {
+  if (folderEntriesCache.has(dirEntry.url)) {
+    return folderEntriesCache.get(dirEntry.url)!;
+  }
+
+  // Strategy 1: Same-origin GitHub JSON request (works on Private & Public repos)
+  try {
+    const res = await fetch(dirEntry.url, {
+      headers: {
+        Accept: 'application/json',
+        'X-Requested-With': 'XMLHttpRequest',
+      },
+      credentials: 'same-origin',
+    });
+    if (res.ok) {
+      const text = await res.text();
+      try {
+        const json = JSON.parse(text);
+        const extracted = extractTreeItemsFromPayload(json, repoCtx, dirEntry.path);
+        if (extracted && extracted.length > 0) {
+          folderEntriesCache.set(dirEntry.url, extracted);
+          return extracted;
+        }
+      } catch {
+        const doc = new DOMParser().parseFromString(text, 'text/html');
+        const embeddedScript = doc.querySelector(
+          'script[data-target="react-app.embeddedData"]'
+        )?.textContent;
+        if (embeddedScript) {
+          try {
+            const embeddedJson = JSON.parse(embeddedScript);
+            const extracted = extractTreeItemsFromPayload(
+              embeddedJson,
+              repoCtx,
+              dirEntry.path
+            );
+            if (extracted && extracted.length > 0) {
+              folderEntriesCache.set(dirEntry.url, extracted);
+              return extracted;
+            }
+          } catch {
+            // Continue to table scrape fallback
+          }
+        }
+      }
+    }
+  } catch {
+    // Continue to Strategy 2
+  }
+
+  // Strategy 2: Same-origin HTML page scrape (embeddedData or table rows)
+  try {
+    const htmlRes = await fetch(dirEntry.url, { credentials: 'same-origin' });
+    if (htmlRes.ok) {
+      const htmlText = await htmlRes.text();
+      const doc = new DOMParser().parseFromString(htmlText, 'text/html');
+      const embeddedScript = doc.querySelector(
+        'script[data-target="react-app.embeddedData"]'
+      )?.textContent;
+      if (embeddedScript) {
+        try {
+          const embeddedJson = JSON.parse(embeddedScript);
+          const extracted = extractTreeItemsFromPayload(
+            embeddedJson,
+            repoCtx,
+            dirEntry.path
+          );
+          if (extracted && extracted.length > 0) {
+            folderEntriesCache.set(dirEntry.url, extracted);
+            return extracted;
+          }
+        } catch {
+          // Continue to DOM table rows
+        }
+      }
+
+      const subTable =
+        doc.querySelector<HTMLElement>('table[aria-labelledby="folders-and-files"]') ||
+        doc.querySelector<HTMLElement>('[data-testid="directory-content"] table');
+      if (subTable) {
+        const rows = Array.from(subTable.querySelectorAll<HTMLTableRowElement>('tbody tr'));
+        const scraped: TreeEntry[] = [];
+        for (const row of rows) {
+          if (row.getAttribute('data-testid') === 'view-all-files-row') continue;
+          const links = Array.from(
+            row.querySelectorAll<HTMLAnchorElement>('a[href*="/tree/"], a[href*="/blob/"]')
+          );
+          const link = links.find((a) => {
+            const txt = a.textContent?.trim();
+            return Boolean(txt && txt !== '..');
+          });
+          const name = link?.textContent?.trim() || '';
+          const href = (link?.getAttribute('href') || '').replace(/^https?:\/\/github\.com/, '');
+          if (!name || name === '..' || !href) continue;
+          const isDir = href.includes('/tree/');
+          const fullPath = dirEntry.path ? `${dirEntry.path}/${name}` : name;
+          scraped.push({
+            name,
+            path: fullPath,
+            type: isDir ? 'dir' : 'file',
+            url: href,
+          });
+        }
+        if (scraped.length > 0) {
+          scraped.sort((a, b) =>
+            a.type !== b.type ? (a.type === 'dir' ? -1 : 1) : a.name.localeCompare(b.name)
+          );
+          folderEntriesCache.set(dirEntry.url, scraped);
+          return scraped;
+        }
+      }
+    }
+  } catch {
+    // Continue to Strategy 3
+  }
+
+  // Strategy 3: Public GitHub Contents API fallback
+  try {
+    const apiPath = dirEntry.path ? `/${dirEntry.path}` : '';
+    const apiRes = await fetch(
+      `https://api.github.com/repos/${repoCtx.owner}/${repoCtx.repo}/contents${apiPath}?ref=${encodeURIComponent(repoCtx.branch)}`
+    );
+    if (apiRes.ok) {
+      const items = await apiRes.json();
+      if (Array.isArray(items)) {
+        const mapped: TreeEntry[] = items.map(
+          (it: { name: string; path: string; type: string }) => {
+            const isDir = it.type === 'dir';
+            const encodedPath = it.path.split('/').map(encodeURIComponent).join('/');
+            return {
+              name: it.name,
+              path: it.path,
+              type: isDir ? 'dir' : 'file',
+              url: (isDir ? repoCtx.treeBaseUrl : repoCtx.blobBaseUrl) + encodedPath,
+            };
+          }
+        );
+        mapped.sort((a, b) =>
+          a.type !== b.type ? (a.type === 'dir' ? -1 : 1) : a.name.localeCompare(b.name)
+        );
+        folderEntriesCache.set(dirEntry.url, mapped);
+        return mapped;
+      }
+    }
+  } catch {
+    // All strategies exhausted
+  }
+
+  return [];
+}
+
+/**
+ * Creates a three-column file browser. Double-click a file to open it on GitHub.
+ */
+function createMillerColumnsElement(
+  repoCtx: RepoContext,
+  initialLoadingRoot = false
+): {
+  wrapper: HTMLElement;
+  setRootEntries: (entries: TreeEntry[]) => void;
+} {
+  const wrapper = document.createElement('div');
+  wrapper.className = 'cf-miller-wrapper';
+  wrapper.setAttribute('data-testid', 'cf-miller-live');
+  wrapper.setAttribute('data-cf-repo-key', `${repoCtx.owner}/${repoCtx.repo}@${repoCtx.branch}`);
+
+  const childrenByPath = new Map<string, TreeEntry[]>();
+  childrenByPath.set('', repoCtx.rootEntries);
+
+  let selectedDirs: TreeEntry[] = [];
+  let loadingDirPath: string | null = initialLoadingRoot ? '' : null;
+
+  const header = document.createElement('div');
+  header.className = 'cf-miller-header';
+
+  const breadcrumbsEl = document.createElement('div');
+  breadcrumbsEl.className = 'cf-miller-breadcrumbs';
+  breadcrumbsEl.setAttribute('data-cf-miller-breadcrumbs', 'true');
+
+  const controlsEl = document.createElement('div');
+  controlsEl.className = 'cf-miller-header-controls';
+  controlsEl.setAttribute('data-testid', 'cf-miller-header-controls');
+
+  header.appendChild(breadcrumbsEl);
+  header.appendChild(controlsEl);
+
+  const grid = document.createElement('div');
+  grid.className = 'cf-miller-root';
+
+  wrapper.appendChild(header);
+  wrapper.appendChild(grid);
+
+  function updateAddFileLinks(): void {
+    const encodedBranch = repoCtx.branch.split('/').map(encodeURIComponent).join('/');
+    const activeDir = selectedDirs.length > 0 ? selectedDirs[selectedDirs.length - 1].path : '';
+    const encodedDir = activeDir ? '/' + activeDir.split('/').map(encodeURIComponent).join('/') : '';
+    const newLink = controlsEl.querySelector<HTMLAnchorElement>('[data-cf-addfile-action="new"]');
+    if (newLink) {
+      newLink.href = `/${repoCtx.owner}/${repoCtx.repo}/new/${encodedBranch}${encodedDir}`;
+    }
+    const uploadLink = controlsEl.querySelector<HTMLAnchorElement>('[data-cf-addfile-action="upload"]');
+    if (uploadLink) {
+      uploadLink.href = `/${repoCtx.owner}/${repoCtx.repo}/upload/${encodedBranch}${encodedDir}`;
+    }
+  }
+
+  function renderBreadcrumbs(): void {
+    breadcrumbsEl.innerHTML = '';
+
+    const rootBtn = document.createElement('button');
+    rootBtn.type = 'button';
+    rootBtn.className = 'cf-miller-btn';
+    rootBtn.textContent = `${repoCtx.repo} (${repoCtx.branch})`;
+    rootBtn.addEventListener('click', () => {
+      selectedDirs = [];
+      renderColumns();
+    });
+    breadcrumbsEl.appendChild(rootBtn);
+
+    selectedDirs.forEach((dirEntry, idx) => {
+      const sep = document.createElement('span');
+      sep.textContent = ' / ';
+      sep.style.margin = '0 4px';
+      breadcrumbsEl.appendChild(sep);
+
+      const segBtn = document.createElement('button');
+      segBtn.type = 'button';
+      segBtn.className = 'cf-miller-btn';
+      segBtn.textContent = dirEntry.name;
+      segBtn.addEventListener('click', () => {
+        selectedDirs = selectedDirs.slice(0, idx + 1);
+        renderColumns();
+      });
+      breadcrumbsEl.appendChild(segBtn);
+    });
+
+    updateAddFileLinks();
+  }
+
+  function renderColumns(): void {
+    grid.innerHTML = '';
+    renderBreadcrumbs();
+
+    const allDescriptors: Array<{ path: string; label: string; url?: string }> = [
+      { path: '', label: '/ (root)' },
+      ...selectedDirs.map((d) => ({
+        path: d.path,
+        label: `/${d.path}`,
+        url: d.url,
+      })),
+    ];
+
+    const startIdx = Math.max(0, allDescriptors.length - 3);
+    const visibleSlots: Array<{ path: string; label: string; url?: string } | null> = [
+      allDescriptors[startIdx] ?? null,
+      allDescriptors[startIdx + 1] ?? null,
+      allDescriptors[startIdx + 2] ?? null,
+    ];
+
+    visibleSlots.forEach((slot, slotIdx) => {
+      const col = document.createElement('div');
+      col.className = 'cf-miller-column';
+
+      const title = document.createElement('div');
+      title.className = 'cf-miller-col-title';
+
+      if (slot === null) {
+        title.textContent = '—';
+        col.appendChild(title);
+        grid.appendChild(col);
+        return;
+      }
+
+      const depthIndex = startIdx + slotIdx;
+      const isLoading = loadingDirPath === slot.path;
+      const items = childrenByPath.get(slot.path) || [];
+
+      const labelSpan = document.createElement('span');
+      labelSpan.textContent = slot.label;
+
+      const rightHeader = document.createElement('span');
+      rightHeader.style.display = 'inline-flex';
+      rightHeader.style.alignItems = 'center';
+      rightHeader.style.gap = '6px';
+      rightHeader.textContent = isLoading ? '…' : String(items.length);
+
+      if (slot.url) {
+        const openFolderLink = document.createElement('a');
+        openFolderLink.href = slot.url;
+        openFolderLink.textContent = '↗';
+        openFolderLink.title = `Open ${slot.label} page on GitHub`;
+        openFolderLink.style.color = 'inherit';
+        openFolderLink.style.textDecoration = 'none';
+        rightHeader.appendChild(openFolderLink);
+      }
+
+      title.appendChild(labelSpan);
+      title.appendChild(rightHeader);
+      col.appendChild(title);
+
+      if (isLoading) {
+        const loadingMsg = document.createElement('div');
+        loadingMsg.style.padding = '12px 8px';
+        loadingMsg.style.fontSize = '12px';
+        loadingMsg.style.color = '#8b949e';
+        loadingMsg.textContent = `Loading ${slot.label}...`;
+        col.appendChild(loadingMsg);
+        grid.appendChild(col);
+        return;
+      }
+
+      if (items.length === 0) {
+        const emptyMsg = document.createElement('div');
+        emptyMsg.style.padding = '12px 8px';
+        emptyMsg.style.fontSize = '12px';
+        emptyMsg.style.color = '#8b949e';
+        emptyMsg.textContent = 'Empty directory';
+        col.appendChild(emptyMsg);
+        grid.appendChild(col);
+        return;
+      }
+
+      const selectedInThisCol = selectedDirs[depthIndex]?.path || '';
+
+      items.forEach((item) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'cf-miller-item';
+        const isSelected = selectedInThisCol === item.path;
+        btn.setAttribute('aria-selected', String(isSelected));
+        if (item.type === 'file') {
+          btn.title = 'Double-click to view file in GitHub UI';
+        }
+
+        const left = document.createElement('span');
+        left.className = 'cf-miller-item-label';
+        left.textContent = `${item.type === 'dir' ? '📁' : '📄'} ${item.name}`;
+
+        const right = document.createElement('span');
+        right.textContent = item.type === 'dir' ? '›' : '';
+
+        btn.appendChild(left);
+        btn.appendChild(right);
+
+        // Single-clicking a folder drills down; single-clicking a file does nothing
+        btn.addEventListener('click', async () => {
+          if (item.type !== 'dir') {
+            return;
+          }
+          selectedDirs = selectedDirs.slice(0, depthIndex).concat(item);
+          if (!childrenByPath.has(item.path)) {
+            loadingDirPath = item.path;
+            renderColumns();
+            const children = await fetchDirectoryChildren(item, repoCtx);
+            childrenByPath.set(item.path, children);
+            loadingDirPath = null;
+          }
+          renderColumns();
+        });
+
+        // Double-clicking opens the file blob or directory in the GitHub UI
+        btn.addEventListener('dblclick', () => {
+          window.location.href = item.url;
+        });
+
+        col.appendChild(btn);
+      });
+
+      grid.appendChild(col);
+    });
+  }
+
+  renderColumns();
+
+  return {
+    wrapper,
+    setRootEntries: (entries: TreeEntry[]) => {
+      repoCtx.rootEntries = entries;
+      childrenByPath.set('', entries);
+      loadingDirPath = null;
+      renderColumns();
+    },
+  };
+}
+
+/**
+ * Closes any active Miller Columns view inside a tree view and restores the native directory view.
+ */
+function closeTreeViewMillerColumns(): void {
+  document.querySelectorAll('.cf-miller-wrapper[data-cf-tree-mode="true"]').forEach((el) => {
+    removeMillerWrapperSafely(el);
+  });
+  document.querySelectorAll('[data-cf-miller-hidden="true"]').forEach((el) => {
+    el.removeAttribute('data-cf-miller-hidden');
+  });
+  const sidebarBtn = document.querySelector<HTMLButtonElement>(
+    '[data-testid="cf-sidebar-root-miller-btn"]'
+  );
+  if (sidebarBtn) {
+    sidebarBtn.setAttribute('data-active', 'false');
+    sidebarBtn.textContent = 'View from Root (Miller Columns)';
+  }
+}
+
+/**
+ * Opens the Miller Columns file browser from the repository root inside the tree view main pane.
+ */
+async function openTreeViewMillerColumnsFromRoot(): Promise<void> {
+  const meta = resolveRepoMetadata();
+  if (!meta) return;
+
+  const existing = document.querySelector('.cf-miller-wrapper[data-cf-tree-mode="true"]');
+  if (existing) {
+    closeTreeViewMillerColumns();
+    return;
+  }
+
+  const targetContainer =
+    document.querySelector<HTMLElement>('[data-testid="directory-content"]') ||
+    document.querySelector<HTMLElement>('table[aria-labelledby="folders-and-files"]') ||
+    document.querySelector<HTMLElement>('[data-component="PageLayout.Content"] > div') ||
+    document.querySelector<HTMLElement>('[class*="PageLayout-Content"] > div') ||
+    document.querySelector<HTMLElement>('#repos-file-tree-sidebar + div > div');
+
+  if (!targetContainer || !targetContainer.parentElement) return;
+
+  const repoCtx: RepoContext = {
+    ...meta,
+    rootEntries: [],
+  };
+
+  const { wrapper, setRootEntries } = createMillerColumnsElement(repoCtx, true);
+  wrapper.setAttribute('data-cf-tree-mode', 'true');
+
+  targetContainer.setAttribute('data-cf-miller-hidden', 'true');
+  targetContainer.parentElement.insertBefore(wrapper, targetContainer);
+  moveFileControlsIntoFileBrowser();
+
+  const sidebarBtn = document.querySelector<HTMLButtonElement>(
+    '[data-testid="cf-sidebar-root-miller-btn"]'
+  );
+  if (sidebarBtn) {
+    sidebarBtn.setAttribute('data-active', 'true');
+    sidebarBtn.textContent = 'Exit Root Miller Columns';
+  }
+
+  const encodedBranch = meta.branch.split('/').map(encodeURIComponent).join('/');
+  let rootEntries = await fetchDirectoryChildren(
+    {
+      name: '',
+      path: '',
+      type: 'dir',
+      url: `/${meta.owner}/${meta.repo}/tree/${encodedBranch}`,
+    },
+    repoCtx
+  );
+
+  if (rootEntries.length === 0) {
+    rootEntries = await fetchDirectoryChildren(
+      {
+        name: '',
+        path: '',
+        type: 'dir',
+        url: `/${meta.owner}/${meta.repo}`,
+      },
+      repoCtx
+    );
+  }
+
+  setRootEntries(rootEntries);
+}
+
+/**
+ * In Tree Views (where the left sidebar file tree is present), adds a button at the top
+ * of the left sidebar file tree to view the Miller Columns file browser from the root.
+ * Clicking a directory in the tree view does NOT show the Miller Columns component.
+ */
+function ensureSidebarRootMillerButton(): void {
+  const treeContainer =
+    document.querySelector<HTMLElement>('[data-testid="repos-file-tree-container"]') ||
+    document.querySelector<HTMLElement>('#repos-file-tree');
+
+  if (!treeContainer) return;
+
+  // Bind listener on the native file tree navigation so clicking any directory in the left tree
+  // closes the root Miller Columns overlay and shows GitHub's native directory view.
+  const treeNav = treeContainer.querySelector<HTMLElement>('nav[aria-label="File Tree Navigation"]');
+  if (treeNav && !treeNav.hasAttribute('data-cf-nav-bound')) {
+    treeNav.setAttribute('data-cf-nav-bound', 'true');
+    treeNav.addEventListener('click', () => {
+      closeTreeViewMillerColumns();
+    });
+  }
+
+  if (treeContainer.querySelector('.cf-sidebar-miller-bar')) return;
+
+  const bar = document.createElement('div');
+  bar.className = 'cf-sidebar-miller-bar';
+
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'cf-sidebar-root-miller-btn';
+  btn.setAttribute('data-testid', 'cf-sidebar-root-miller-btn');
+  btn.setAttribute('data-active', 'false');
+  btn.textContent = 'View from Root (Miller Columns)';
+  btn.addEventListener('click', () => {
+    openTreeViewMillerColumnsFromRoot();
+  });
+
+  bar.appendChild(btn);
+
+  if (treeNav && treeNav.parentElement === treeContainer) {
+    treeContainer.insertBefore(bar, treeNav);
+  } else {
+    treeContainer.insertBefore(bar, treeContainer.firstChild);
+  }
+}
+
+/**
+ * Coordinates Miller Columns behavior across Repository Root vs Tree Views:
+ * - In Tree Views (`isInTreeView()`): never auto-replace the directory table when clicking a directory;
+ *   only expose the button at the top of the left sidebar file tree to view from the root.
+ * - On the Repository Root page (`/<owner>/<repo>` or `/<owner>/<repo>/tree/<branch>`): mount the Miller Columns browser from the root.
+ */
+function mountMillerColumnsBrowser(): void {
+  if (window.location.pathname !== lastObservedPathname) {
+    lastObservedPathname = window.location.pathname;
+    closeTreeViewMillerColumns();
+  }
+
+  if (isInTreeView()) {
+    // Remove any root-auto-mounted Miller Columns if GitHub transitioned into a tree view
+    document
+      .querySelectorAll('.cf-miller-wrapper:not([data-cf-tree-mode="true"])')
+      .forEach((el) => removeMillerWrapperSafely(el));
+    document
+      .querySelectorAll('[data-cf-replaced="true"]')
+      .forEach((el) => {
+        el.removeAttribute('data-cf-replaced');
+        el.removeAttribute('data-cf-miller-hidden');
+      });
+
+    ensureSidebarRootMillerButton();
+    return;
+  }
+
+  if (isReactAppHydrating()) return;
+
+  const table = findRootFilesTable();
+  if (!table || !table.parentElement) return;
+
+  const repoCtx = parseRepoContextFromTable(table);
+  if (!repoCtx) return;
+
+  const expectedKey = `${repoCtx.owner}/${repoCtx.repo}@${repoCtx.branch}`;
+  const existingWrappers = Array.from(
+    document.querySelectorAll<HTMLElement>('.cf-miller-wrapper:not([data-cf-tree-mode="true"])')
+  );
+
+  if (
+    existingWrappers.length === 1 &&
+    existingWrappers[0].getAttribute('data-cf-repo-key') === expectedKey &&
+    table.parentElement.contains(existingWrappers[0])
+  ) {
+    table.setAttribute('data-cf-replaced', 'true');
+    table.setAttribute('data-cf-miller-hidden', 'true');
+    return;
+  }
+
+  existingWrappers.forEach((el) => removeMillerWrapperSafely(el));
+
+  table.setAttribute('data-cf-replaced', 'true');
+  table.setAttribute('data-cf-miller-hidden', 'true');
+
+  const { wrapper } = createMillerColumnsElement(repoCtx, false);
+  table.parentElement.insertBefore(wrapper, table);
+}
+
+function applyCustomUserMods(settings: ExtensionSettings): void {
+  const existingStyle = document.getElementById('cf-user-custom-css') as HTMLStyleElement | null;
+  if (!settings.enableCustomUserMods || !settings.customUserCss?.trim()) {
+    if (existingStyle) {
+      existingStyle.textContent = '';
+    }
+    return;
+  }
+
+  let styleEl = existingStyle;
+  if (!styleEl) {
+    styleEl = document.createElement('style');
+    styleEl.id = 'cf-user-custom-css';
+    styleEl.setAttribute('data-testid', 'cf-user-custom-css');
+    (document.head || document.documentElement).appendChild(styleEl);
+  }
+  if (styleEl.textContent !== settings.customUserCss) {
+    styleEl.textContent = settings.customUserCss;
+  }
+
+  if (USER_CUSTOM_DOM_MODS.length > 0) {
+    const meta = resolveRepoMetadata();
+    for (const mod of USER_CUSTOM_DOM_MODS) {
+      try {
+        mod.run(meta ? { owner: meta.owner, repo: meta.repo, branch: meta.branch } : null);
+      } catch {
+        // Isolate user-contributed custom DOM mod errors
+      }
+    }
+  }
+}
+
+function isRepoFrontPage(): boolean {
+  const pathParts = window.location.pathname.split('/').filter(Boolean);
+  if (pathParts.length < 2) return false;
+  if (isInTreeView()) return false;
+  if (pathParts.length === 2) return true;
+  if (pathParts[2] === 'tree') {
+    return Boolean(
+      document.querySelector('article.markdown-body, #readme, [data-testid="readme"]') ||
+        findRootFilesTable()
+    );
+  }
+  return false;
+}
+
+let lastCleanedReadmeHref = '';
+
+/**
+ * Merged into Prioritize README at Top (adapted from Refined GitHub's `clean-readme-url`):
+ * Removes the redundant `?tab=readme-ov-file` query parameter from repository front-page URLs.
+ */
+function cleanReadmeFrontPageUrl(): void {
+  if (!currentSettings.prioritizeReadme || !isRepoFrontPage()) return;
+  if (window.location.href === lastCleanedReadmeHref) return;
+  try {
+    const parsed = new URL(window.location.href);
+    if (parsed.searchParams.get('tab') !== 'readme-ov-file') return;
+    parsed.searchParams.delete('tab');
+    const cleaned = parsed.href;
+    lastCleanedReadmeHref = cleaned;
+    window.history.replaceState(window.history.state, '', cleaned);
+  } catch {
+    // Ignore malformed URLs
+  }
+}
+
+/**
+ * Adapted from Refined GitHub's `clean-repo-sidebar`:
+ * Strictly scoped to the repo front page. Non-destructively tags redundant sidebar clutter
+ * (About -> Readme anchor link, empty description placeholders, empty Releases/Packages sections,
+ * "+ N more" links, and Code of Conduct links) while preserving user's Releases/About/Languages priority.
+ */
+function enhanceRepoSidebarClutter(): void {
+  if (!isRepoFrontPage()) return;
+
+  const sidebarRoot =
+    document.querySelector<HTMLElement>('[data-cf-sidebar-grid="true"]') ||
+    document.querySelector<HTMLElement>('[class*="PageLayout-Pane"] .BorderGrid') ||
+    document.querySelector<HTMLElement>('[class*="PageLayout-Pane"]') ||
+    document.querySelector<HTMLElement>('.Layout-sidebar');
+  if (!sidebarRoot) return;
+
+  // 1. Redundant "Readme" link inside About section (already on the repo front page with README hoisted)
+  sidebarRoot
+    .querySelectorAll<HTMLElement>('a[href="#readme-ov-file"], a[href$="#readme"]')
+    .forEach((link) => {
+      const container = link.closest<HTMLElement>('.mt-2, div, li') || link;
+      if (container !== sidebarRoot && !container.querySelector('h2, p')) {
+        container.setAttribute('data-cf-sidebar-clutter', 'true');
+      } else {
+        link.setAttribute('data-cf-sidebar-clutter', 'true');
+      }
+    });
+
+  // 2. Empty "No description, website, or topics provided." placeholder when user cannot edit metadata
+  const hasEditControls = Boolean(
+    sidebarRoot.querySelector('[aria-label="Edit repository metadata"], summary[aria-label*="Edit"]')
+  );
+  if (!hasEditControls) {
+    sidebarRoot
+      .querySelectorAll<HTMLElement>('[class*="noDescription"], .f4.my-3.color-fg-muted.text-italic')
+      .forEach((el) => el.setAttribute('data-cf-sidebar-clutter', 'true'));
+  }
+
+  // 3. Hide completely empty Releases / Packages sections (never hides Releases when tags/releases exist)
+  const sections = sidebarRoot.querySelectorAll<HTMLElement>(
+    '[class*="sidebarSection"], .BorderGrid-row, .BorderGrid-cell'
+  );
+  sections.forEach((section) => {
+    const heading = section.querySelector<HTMLElement>('h2');
+    if (!heading) return;
+    const hText = (heading.textContent || '').trim().toLowerCase();
+    if (hText.startsWith('releases')) {
+      const hasReleases = Boolean(
+        section.querySelector('.octicon-tag, .octicon-release, a[href*="/releases/tag/"], a[href*="releases/new"]')
+      );
+      if (!hasReleases) {
+        section.setAttribute('data-cf-sidebar-clutter', 'true');
+      } else {
+        // Hide redundant "+ N releases" link (heading already links to /releases with total count)
+        section.querySelectorAll<HTMLElement>('a[href$="/releases"]').forEach((link) => {
+          if (link.closest('h2, h3')) return;
+          if (/^\+\s*[\d,]+/.test((link.textContent || '').trim())) {
+            const container = link.closest<HTMLElement>('.mt-3, .mt-2, div') || link;
+            if (container !== section && !container.querySelector('h2, [data-cf-release-card="true"]')) {
+              container.setAttribute('data-cf-sidebar-clutter', 'true');
+            } else {
+              link.setAttribute('data-cf-sidebar-clutter', 'true');
+            }
+          }
+        });
+      }
+    } else if (hText.startsWith('packages')) {
+      const hasPackages = Boolean(
+        section.querySelector('a[href*="/packages/"], a[href*="packages/new"]')
+      );
+      if (!hasPackages) {
+        section.setAttribute('data-cf-sidebar-clutter', 'true');
+      }
+    }
+  });
+}
+
+/**
+ * Adapted from Refined GitHub's `parse-backticks`:
+ * Renders inline `backtick` code tokens cleanly inside the repo About description and Releases title.
+ */
+function parseBackticksInElement(el: HTMLElement): void {
+  if (el.getAttribute('data-cf-backticks-parsed') === 'true') return;
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  const textNodes: Text[] = [];
+  let node: Node | null;
+  while ((node = walker.nextNode())) {
+    if (
+      node.nodeValue &&
+      node.nodeValue.includes('`') &&
+      !node.parentElement?.closest('code, pre, script, style, a[href*="/releases/new"]')
+    ) {
+      textNodes.push(node as Text);
+    }
+  }
+  for (const textNode of textNodes) {
+    const raw = textNode.nodeValue || '';
+    const parts = raw.split(/(`[^`\n]+`)/g);
+    if (parts.length <= 1) continue;
+    const frag = document.createDocumentFragment();
+    for (const part of parts) {
+      if (part.length > 2 && part.startsWith('`') && part.endsWith('`')) {
+        const code = document.createElement('code');
+        code.className = 'cf-inline-backtick';
+        code.textContent = part.slice(1, -1);
+        frag.appendChild(code);
+      } else if (part) {
+        frag.appendChild(document.createTextNode(part));
+      }
+    }
+    textNode.parentNode?.replaceChild(frag, textNode);
+  }
+  el.setAttribute('data-cf-backticks-parsed', 'true');
+}
+
+function parseBackticksInFrontPage(): void {
+  if (!isRepoFrontPage()) return;
+  if (!currentSettings.prioritizeReleases && !currentSettings.cleanRepoSidebar) return;
+  document
+    .querySelectorAll<HTMLElement>(
+      '[data-cf-about-section="true"] p, [data-cf-releases-section="true"] a[href*="/releases/tag/"] span, .BorderGrid-cell p.f4'
+    )
+    .forEach((el) => parseBackticksInElement(el));
+}
+
+/**
+ * Adapted from Refined GitHub's `repo-avatars`:
+ * Shows the owner/organization avatar beside the owner name in the repository front-page header.
+ */
+function injectRepoHeaderOwnerAvatar(): void {
+  if (!isRepoFrontPage()) return;
+  const meta = resolveRepoMetadata();
+  if (!meta) return;
+
+  const ownerLink =
+    document.querySelector<HTMLElement>(
+      `#repository-container-header a[rel="author"], nav[data-component="Breadcrumbs"] a[href="/${meta.owner}"]`
+    ) ||
+    document.querySelector<HTMLElement>(
+      `[itemprop="author"] a[href="/${meta.owner}"]`
+    );
+  if (!ownerLink || ownerLink.querySelector('.cf-repo-owner-avatar')) return;
+
+  const img = document.createElement('img');
+  img.className = 'cf-repo-owner-avatar';
+  img.src = `https://github.com/${encodeURIComponent(meta.owner)}.png?size=32`;
+  img.width = 16;
+  img.height = 16;
+  img.alt = `@${meta.owner}`;
+  img.setAttribute('data-testid', 'cf-repo-owner-avatar');
+  ownerLink.prepend(img);
+}
+
+/**
+ * Merged into Sticky Headers & Sidebar (adapted from Refined GitHub's `sticky-sidebar`):
+ * Enables sticky positioning on the repo front-page sidebar only when it fits in the viewport,
+ * preserving `alignLanguagesWithFileBrowser` on tall sidebars.
+ */
+function updateStickySidebarEligibility(): void {
+  const pane =
+    document.querySelector<HTMLElement>('[class*="PageLayout-Pane"]') ||
+    document.querySelector<HTMLElement>('.Layout-sidebar');
+  if (!pane) return;
+
+  if (!isRepoFrontPage() || !currentSettings.stickyFileHeader) {
+    pane.removeAttribute('data-cf-sticky-sidebar-fits');
+    return;
+  }
+
+  const fitsViewport = pane.scrollHeight > 0 && pane.scrollHeight <= window.innerHeight - 64;
+  pane.setAttribute('data-cf-sticky-sidebar-fits', String(fitsViewport));
+}
+
+function tagBotTimelineItems(): void {
+  const items = document.querySelectorAll<HTMLElement>(
+    '.TimelineItem:not([data-bot-comment="true"])'
+  );
+  for (const item of items) {
+    const hasBotLabel = Array.from(
+      item.querySelectorAll<HTMLElement>('.Label, [data-testid="bot-label"]')
+    ).some((label) => (label.textContent || '').trim().toLowerCase() === 'bot');
+    const hasBotAuthor = Boolean(
+      item.querySelector('a.author[href*="[bot]"], a.author[href*="%5Bbot%5D"], a[href^="/apps/"]')
+    );
+    if (hasBotLabel || hasBotAuthor) {
+      item.setAttribute('data-bot-comment', 'true');
+    }
+  }
+}
+
+/* ============================================================================
+ * Floating Issue / PR Comment Composer (In-Place Fixed Styling — React Safe)
+ * ============================================================================ */
+
+type FloatingComposerState = 'disabled' | 'floating' | 'minimized' | 'docked';
+
+const FLOATING_BAR_HEIGHT = 36;
+const FLOATING_MARGIN = 16;
+
+interface FloatingComposerController {
+  mode: FloatingComposerState;
+  pathname: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  hasCustomPosition: boolean;
+  composerEl: HTMLElement | null;
+  barEl: HTMLElement | null;
+  fabEl: HTMLButtonElement | null;
+  lastSelectionText: string;
+  resizeObserver: ResizeObserver | null;
+  selectionListenerBound: boolean;
+}
+
+const floatingCtrl: FloatingComposerController = {
+  mode: 'disabled',
+  pathname: '',
+  x: 0,
+  y: 0,
+  width: 520,
+  height: 270,
+  hasCustomPosition: false,
+  composerEl: null,
+  barEl: null,
+  fabEl: null,
+  lastSelectionText: '',
+  resizeObserver: null,
+  selectionListenerBound: false,
+};
+
+function isIssueOrPrPagePath(pathname: string): boolean {
+  const clean = (pathname || '').split('?')[0].split('#')[0];
+  return /^\/[^/]+\/[^/]+\/(?:issues|pull)\/\d+\/?$/.test(clean);
+}
+
+function clampFloatingCoords(
+  x: number,
+  y: number,
+  width: number,
+  height: number
+): { x: number; y: number } {
+  const vw = Math.max(320, window.innerWidth || 1280);
+  const vh = Math.max(320, window.innerHeight || 800);
+  const minX = FLOATING_MARGIN;
+  const maxX = Math.max(minX, vw - width - FLOATING_MARGIN);
+  const minY = FLOATING_MARGIN + FLOATING_BAR_HEIGHT;
+  const maxY = Math.max(minY, vh - height - FLOATING_MARGIN);
+  return {
+    x: Math.round(Math.min(maxX, Math.max(minX, Number.isFinite(x) ? x : maxX))),
+    y: Math.round(Math.min(maxY, Math.max(minY, Number.isFinite(y) ? y : maxY))),
+  };
+}
+
+function computeDefaultFloatingGeometry(measuredHeight?: number): {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+} {
+  const vw = Math.max(320, window.innerWidth || 1280);
+  const vh = Math.max(320, window.innerHeight || 800);
+  const availW = Math.max(260, vw - FLOATING_MARGIN * 2);
+  const width = Math.round(
+    Math.min(560, Math.max(Math.min(300, availW), Math.min(availW, Math.round(vw * 0.44))))
+  );
+  const maxH = Math.max(160, vh - FLOATING_BAR_HEIGHT - FLOATING_MARGIN * 2);
+  const height = Math.round(Math.min(Math.max(180, measuredHeight || 270), maxH));
+  const clamped = clampFloatingCoords(
+    vw - width - FLOATING_MARGIN,
+    vh - height - FLOATING_MARGIN,
+    width,
+    height
+  );
+  return { x: clamped.x, y: clamped.y, width, height };
+}
+
+function formatQuoteForTextarea(selectedText: string, existingDraft: string): string {
+  const normalized = (selectedText || '').replace(/\r\n?/g, '\n').trim();
+  if (!normalized) return existingDraft || '';
+  const quoted = normalized
+    .split('\n')
+    .map((line) => (line.trim().length > 0 ? `> ${line}` : '>'))
+    .join('\n');
+  const current = existingDraft || '';
+  if (!current.trim()) return `${quoted}\n\n`;
+  const sep = current.endsWith('\n\n') ? '' : current.endsWith('\n') ? '\n' : '\n\n';
+  return `${current}${sep}${quoted}\n\n`;
+}
+
+function findComposerTextarea(composer: HTMLElement): HTMLTextAreaElement | null {
+  return (
+    composer.querySelector<HTMLTextAreaElement>('textarea#new_comment_field') ||
+    composer.querySelector<HTMLTextAreaElement>(
+      'textarea[placeholder*="comment" i], textarea[aria-label*="comment" i], textarea[aria-label*="Markdown" i]'
+    ) ||
+    composer.querySelector<HTMLTextAreaElement>('textarea')
+  );
+}
+
+function setTextareaValueReactSafe(textarea: HTMLTextAreaElement, nextValue: string): void {
+  const proto = window.HTMLTextAreaElement?.prototype;
+  const descriptor = proto ? Object.getOwnPropertyDescriptor(proto, 'value') : null;
+  if (descriptor && typeof descriptor.set === 'function') {
+    descriptor.set.call(textarea, nextValue);
+  } else {
+    textarea.value = nextValue;
+  }
+  textarea.dispatchEvent(new Event('input', { bubbles: true }));
+  textarea.dispatchEvent(new Event('change', { bubbles: true }));
+  textarea.focus();
+  try {
+    textarea.setSelectionRange(nextValue.length, nextValue.length);
+  } catch {
+    // Ignore selection errors on hidden/detached textareas
+  }
+  textarea.scrollTop = textarea.scrollHeight;
+}
+
+function findIssueCommentComposer(): HTMLElement | null {
+  const directSelectors = [
+    '[data-testid="comment-composer"]',
+    '[data-testid="issue-comment-composer"]',
+    '#issue-comment-box',
+    '.timeline-new-comment',
+  ];
+  for (const sel of directSelectors) {
+    const found = document.querySelector<HTMLElement>(sel);
+    if (found && findComposerTextarea(found)) {
+      return found;
+    }
+  }
+
+  // Fallback for React Issues CSS Module wrappers: locate the bottom new-comment textarea
+  const textareas = Array.from(document.querySelectorAll<HTMLTextAreaElement>('textarea'));
+  const candidate = textareas.reverse().find((ta) => {
+    if (ta.id === 'customUserCss') return false;
+    if (
+      ta.closest(
+        '.js-comment-update, [data-testid="issue-body"], [data-testid="comment-body"], [data-cf-floating-chrome="true"]'
+      )
+    ) {
+      return false;
+    }
+    const label = `${ta.placeholder || ''} ${ta.getAttribute('aria-label') || ''} ${ta.name || ''}`.toLowerCase();
+    return (
+      ta.id === 'new_comment_field' ||
+      label.includes('comment') ||
+      label.includes('markdown') ||
+      label.includes('reply')
+    );
+  });
+
+  if (!candidate) return null;
+
+  let cur: HTMLElement | null = candidate.parentElement;
+  let best: HTMLElement | null = null;
+  while (cur && cur !== document.body && cur !== document.documentElement) {
+    const tag = cur.tagName.toLowerCase();
+    if (
+      tag === 'main' ||
+      cur.id === 'issue-timeline' ||
+      cur.getAttribute('data-testid') === 'issue-viewer-comments-container' ||
+      cur.getAttribute('data-testid') === 'issue-viewer-issue-container'
+    ) {
+      break;
+    }
+    const cls = typeof cur.className === 'string' ? cur.className : '';
+    const hasSubmitBtn = Boolean(
+      cur.querySelector('button[type="submit"], button[data-variant="primary"], button.btn-primary')
+    );
+    if (
+      /CommentComposer|IssueCommentComposer|new-comment/i.test(cls) ||
+      (hasSubmitBtn && (tag === 'form' || tag === 'section' || cur.querySelectorAll('textarea').length === 1))
+    ) {
+      best = cur;
+      if (/CommentComposer|IssueCommentComposer|new-comment/i.test(cls) || tag === 'form') {
+        break;
+      }
+    }
+    cur = cur.parentElement;
+  }
+
+  return best || candidate.closest<HTMLElement>('form') || candidate.parentElement;
+}
+
+function updateFloatingComposerDom(): void {
+  const root = document.documentElement;
+  if (root) {
+    root.setAttribute('data-cf-floating-mode', floatingCtrl.mode);
+  }
+
+  const composer = floatingCtrl.composerEl;
+  if (composer && composer.isConnected) {
+    if (floatingCtrl.mode === 'disabled') {
+      composer.removeAttribute('data-cf-floating-composer');
+      composer.removeAttribute('data-cf-floating-state');
+    } else {
+      composer.setAttribute('data-cf-floating-composer', 'true');
+      composer.setAttribute('data-cf-floating-state', floatingCtrl.mode);
+    }
+  }
+
+  if (root) {
+    if (floatingCtrl.mode === 'floating') {
+      root.style.setProperty('--cf-fc-left', `${floatingCtrl.x}px`);
+      root.style.setProperty('--cf-fc-top', `${floatingCtrl.y}px`);
+      root.style.setProperty('--cf-fc-width', `${floatingCtrl.width}px`);
+      root.style.setProperty('--cf-fc-bar-top', `${floatingCtrl.y - FLOATING_BAR_HEIGHT}px`);
+    } else {
+      root.style.removeProperty('--cf-fc-left');
+      root.style.removeProperty('--cf-fc-top');
+      root.style.removeProperty('--cf-fc-width');
+      root.style.removeProperty('--cf-fc-bar-top');
+    }
+  }
+
+  if (floatingCtrl.barEl) {
+    floatingCtrl.barEl.setAttribute('data-cf-floating-visible', String(floatingCtrl.mode === 'floating'));
+  }
+
+  if (floatingCtrl.fabEl) {
+    const showFab = floatingCtrl.mode === 'minimized' || floatingCtrl.mode === 'docked';
+    floatingCtrl.fabEl.setAttribute('data-cf-floating-visible', String(showFab));
+    if (showFab) {
+      const ta = composer ? findComposerTextarea(composer) : null;
+      const hasDraft = Boolean(ta && ta.value.trim().length > 0);
+      const labelSpan = floatingCtrl.fabEl.querySelector<HTMLElement>('.cf-floating-fab-label');
+      if (labelSpan) {
+        if (floatingCtrl.mode === 'minimized') {
+          labelSpan.textContent = hasDraft ? 'Resume reply' : 'Reply';
+        } else {
+          labelSpan.textContent = hasDraft ? 'Float draft' : 'Float reply';
+        }
+      }
+      floatingCtrl.fabEl.setAttribute(
+        'aria-label',
+        floatingCtrl.mode === 'minimized' ? 'Restore floating comment box' : 'Float comment box while scrolling'
+      );
+    }
+  }
+}
+
+function syncFloatingComposerGeometry(): void {
+  if (floatingCtrl.mode !== 'floating') return;
+  const composer = floatingCtrl.composerEl;
+  const measuredHeight =
+    composer && composer.isConnected
+      ? Math.min(Math.max(180, composer.getBoundingClientRect().height || 270), Math.max(200, (window.innerHeight || 800) - 96))
+      : floatingCtrl.height;
+
+  const def = computeDefaultFloatingGeometry(measuredHeight);
+  floatingCtrl.width = def.width;
+  floatingCtrl.height = def.height;
+
+  if (!floatingCtrl.hasCustomPosition) {
+    floatingCtrl.x = def.x;
+    floatingCtrl.y = def.y;
+  } else {
+    const clamped = clampFloatingCoords(floatingCtrl.x, floatingCtrl.y, floatingCtrl.width, floatingCtrl.height);
+    floatingCtrl.x = clamped.x;
+    floatingCtrl.y = clamped.y;
+  }
+  updateFloatingComposerDom();
+}
+
+function setFloatingComposerMode(nextMode: FloatingComposerState): void {
+  floatingCtrl.mode = nextMode;
+  if (nextMode === 'floating') {
+    const def = computeDefaultFloatingGeometry(floatingCtrl.height);
+    floatingCtrl.width = def.width;
+    floatingCtrl.height = def.height;
+    if (!floatingCtrl.hasCustomPosition) {
+      floatingCtrl.x = def.x;
+      floatingCtrl.y = def.y;
+    } else {
+      const clamped = clampFloatingCoords(floatingCtrl.x, floatingCtrl.y, floatingCtrl.width, floatingCtrl.height);
+      floatingCtrl.x = clamped.x;
+      floatingCtrl.y = clamped.y;
+    }
+  }
+  updateFloatingComposerDom();
+  if (nextMode === 'floating') {
+    requestAnimationFrame(() => syncFloatingComposerGeometry());
+  }
+}
+
+function ensureFloatingChromeMounted(): void {
+  if (!document.body) return;
+
+  if (!floatingCtrl.selectionListenerBound) {
+    floatingCtrl.selectionListenerBound = true;
+    document.addEventListener('selectionchange', () => {
+      const sel = window.getSelection();
+      const text = sel ? sel.toString().trim() : '';
+      if (!text) return;
+      const anchorEl =
+        sel?.anchorNode instanceof Element ? sel.anchorNode : sel?.anchorNode?.parentElement;
+      if (
+        anchorEl &&
+        floatingCtrl.composerEl &&
+        floatingCtrl.composerEl.contains(anchorEl)
+      ) {
+        return;
+      }
+      floatingCtrl.lastSelectionText = text;
+    });
+  }
+
+  if (!floatingCtrl.barEl || !floatingCtrl.barEl.isConnected) {
+    const bar = document.createElement('div');
+    bar.className = 'cf-floating-composer-bar';
+    bar.setAttribute('data-cf-floating-chrome', 'true');
+    bar.setAttribute('data-testid', 'cf-floating-composer-bar');
+    bar.setAttribute('data-cf-floating-visible', 'false');
+
+    const handle = document.createElement('div');
+    handle.className = 'cf-floating-drag-handle';
+    handle.setAttribute('data-testid', 'cf-floating-drag-handle');
+    handle.title = 'Drag to position near any question (double-click to reset)';
+    handle.innerHTML =
+      '<svg aria-hidden="true" width="12" height="12" viewBox="0 0 16 16" fill="currentColor"><path d="M10 13a1 1 0 1 1 0-2 1 1 0 0 1 0 2Zm0-4a1 1 0 1 1 0-2 1 1 0 0 1 0 2Zm-4 4a1 1 0 1 1 0-2 1 1 0 0 1 0 2Zm5-9a1 1 0 1 1-2 0 1 1 0 0 1 2 0ZM7 8a1 1 0 1 1-2 0 1 1 0 0 1 2 0ZM6 5a1 1 0 1 1 0-2 1 1 0 0 1 0 2Z"></path></svg>' +
+      '<span>Comment Draft</span>';
+
+    let dragging = false;
+    let startPointerX = 0;
+    let startPointerY = 0;
+    let startBoxX = 0;
+    let startBoxY = 0;
+
+    handle.addEventListener('pointerdown', (e: PointerEvent) => {
+      if (e.button !== 0) return;
+      dragging = true;
+      startPointerX = e.clientX;
+      startPointerY = e.clientY;
+      startBoxX = floatingCtrl.x;
+      startBoxY = floatingCtrl.y;
+      bar.setAttribute('data-dragging', 'true');
+      try {
+        handle.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore if pointer capture is unavailable
+      }
+      e.preventDefault();
+    });
+
+    handle.addEventListener('pointermove', (e: PointerEvent) => {
+      if (!dragging) return;
+      const nextX = startBoxX + (e.clientX - startPointerX);
+      const nextY = startBoxY + (e.clientY - startPointerY);
+      const clamped = clampFloatingCoords(nextX, nextY, floatingCtrl.width, floatingCtrl.height);
+      floatingCtrl.x = clamped.x;
+      floatingCtrl.y = clamped.y;
+      floatingCtrl.hasCustomPosition = true;
+      updateFloatingComposerDom();
+    });
+
+    const endDrag = (e: PointerEvent) => {
+      if (!dragging) return;
+      dragging = false;
+      bar.removeAttribute('data-dragging');
+      try {
+        handle.releasePointerCapture(e.pointerId);
+      } catch {
+        // Ignore
+      }
+    };
+    handle.addEventListener('pointerup', endDrag);
+    handle.addEventListener('pointercancel', endDrag);
+
+    handle.addEventListener('dblclick', () => {
+      floatingCtrl.hasCustomPosition = false;
+      syncFloatingComposerGeometry();
+    });
+
+    const actions = document.createElement('div');
+    actions.className = 'cf-floating-bar-actions';
+
+    const quoteBtn = document.createElement('button');
+    quoteBtn.type = 'button';
+    quoteBtn.className = 'cf-floating-bar-btn';
+    quoteBtn.setAttribute('data-testid', 'cf-floating-quote-btn');
+    quoteBtn.setAttribute('aria-label', 'Quote selected text');
+    quoteBtn.title = 'Insert highlighted issue text as a Markdown quote';
+    quoteBtn.textContent = 'Quote';
+    quoteBtn.addEventListener('pointerdown', (e) => {
+      // Prevent mousedown from clearing the user's highlighted selection on the issue text
+      e.preventDefault();
+    });
+    quoteBtn.addEventListener('click', () => {
+      const composer = floatingCtrl.composerEl;
+      const ta = composer ? findComposerTextarea(composer) : null;
+      if (!ta) return;
+      const liveSel = window.getSelection()?.toString().trim() || '';
+      const toQuote = liveSel || floatingCtrl.lastSelectionText;
+      if (!toQuote) {
+        ta.focus();
+        return;
+      }
+      const nextVal = formatQuoteForTextarea(toQuote, ta.value);
+      setTextareaValueReactSafe(ta, nextVal);
+      floatingCtrl.lastSelectionText = '';
+    });
+
+    const dockBtn = document.createElement('button');
+    dockBtn.type = 'button';
+    dockBtn.className = 'cf-floating-bar-btn';
+    dockBtn.setAttribute('data-testid', 'cf-floating-dock-btn');
+    dockBtn.setAttribute('aria-label', 'Dock comment box to bottom');
+    dockBtn.title = 'Return comment box to bottom of issue';
+    dockBtn.textContent = 'Dock';
+    dockBtn.addEventListener('click', () => {
+      setFloatingComposerMode('docked');
+    });
+
+    const minBtn = document.createElement('button');
+    minBtn.type = 'button';
+    minBtn.className = 'cf-floating-bar-btn cf-floating-bar-btn-icon';
+    minBtn.setAttribute('data-testid', 'cf-floating-minimize-btn');
+    minBtn.setAttribute('aria-label', 'Minimize comment box');
+    minBtn.title = 'Minimize comment box';
+    minBtn.textContent = '–';
+    minBtn.addEventListener('click', () => {
+      setFloatingComposerMode('minimized');
+    });
+
+    actions.appendChild(quoteBtn);
+    actions.appendChild(dockBtn);
+    actions.appendChild(minBtn);
+    bar.appendChild(handle);
+    bar.appendChild(actions);
+    document.body.appendChild(bar);
+    floatingCtrl.barEl = bar;
+  }
+
+  if (!floatingCtrl.fabEl || !floatingCtrl.fabEl.isConnected) {
+    const fab = document.createElement('button');
+    fab.type = 'button';
+    fab.className = 'cf-floating-composer-fab';
+    fab.setAttribute('data-cf-floating-chrome', 'true');
+    fab.setAttribute('data-testid', 'cf-floating-composer-fab');
+    fab.setAttribute('data-cf-floating-visible', 'false');
+    fab.innerHTML =
+      '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M1 2.75C1 1.784 1.784 1 2.75 1h10.5c.966 0 1.75.784 1.75 1.75v7.5A1.75 1.75 0 0 1 13.25 12H9.06l-2.573 2.573A1.458 1.458 0 0 1 4 13.543V12H2.75A1.75 1.75 0 0 1 1 10.25Zm1.75-.25a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h2a.75.75 0 0 1 .75.75v2.19l2.72-2.72a.749.749 0 0 1 .53-.22h4.5a.25.25 0 0 0 .25-.25v-7.5a.25.25 0 0 0-.25-.25Z"></path></svg>' +
+      '<span class="cf-floating-fab-label">Reply</span>';
+    fab.addEventListener('click', () => {
+      setFloatingComposerMode('floating');
+      const ta = floatingCtrl.composerEl ? findComposerTextarea(floatingCtrl.composerEl) : null;
+      ta?.focus();
+    });
+    document.body.appendChild(fab);
+    floatingCtrl.fabEl = fab;
+  }
+}
+
+function teardownFloatingComposer(): void {
+  if (floatingCtrl.composerEl) {
+    floatingCtrl.composerEl.removeAttribute('data-cf-floating-composer');
+    floatingCtrl.composerEl.removeAttribute('data-cf-floating-state');
+  }
+  floatingCtrl.resizeObserver?.disconnect();
+  floatingCtrl.resizeObserver = null;
+  floatingCtrl.composerEl = null;
+  floatingCtrl.hasCustomPosition = false;
+  floatingCtrl.mode = 'disabled';
+  updateFloatingComposerDom();
+}
+
+function enhanceFloatingCommentComposer(): void {
+  const pathname = window.location.pathname;
+  const available = Boolean(currentSettings.floatingCommentBox) && isIssueOrPrPagePath(pathname);
+
+  if (!available) {
+    if (floatingCtrl.mode !== 'disabled' || floatingCtrl.composerEl) {
+      teardownFloatingComposer();
+    } else if (document.documentElement) {
+      document.documentElement.setAttribute('data-cf-floating-mode', 'disabled');
+    }
+    return;
+  }
+
+  // Reset position & mode when navigating to a different issue/PR
+  if (floatingCtrl.pathname !== pathname) {
+    floatingCtrl.pathname = pathname;
+    floatingCtrl.hasCustomPosition = false;
+    floatingCtrl.mode = 'disabled';
+    if (floatingCtrl.composerEl) {
+      floatingCtrl.composerEl.removeAttribute('data-cf-floating-composer');
+      floatingCtrl.composerEl.removeAttribute('data-cf-floating-state');
+      floatingCtrl.composerEl = null;
+    }
+  }
+
+  const composer = findIssueCommentComposer();
+  if (!composer) return;
+
+  ensureFloatingChromeMounted();
+
+  if (floatingCtrl.composerEl !== composer) {
+    if (floatingCtrl.composerEl) {
+      floatingCtrl.composerEl.removeAttribute('data-cf-floating-composer');
+      floatingCtrl.composerEl.removeAttribute('data-cf-floating-state');
+    }
+    floatingCtrl.composerEl = composer;
+
+    if (typeof ResizeObserver !== 'undefined') {
+      floatingCtrl.resizeObserver?.disconnect();
+      floatingCtrl.resizeObserver = new ResizeObserver(() => {
+        if (floatingCtrl.mode === 'floating') {
+          syncFloatingComposerGeometry();
+        }
+      });
+      floatingCtrl.resizeObserver.observe(composer);
+    }
+  }
+
+  if (floatingCtrl.mode === 'disabled') {
+    setFloatingComposerMode('floating');
+  } else {
+    updateFloatingComposerDom();
+  }
+}
+
+function runDomPass(): void {
+  applyRootAttributes(currentSettings);
+  if (document.documentElement) {
+    document.documentElement.setAttribute('data-cf-repo-frontpage', String(isRepoFrontPage()));
+  }
+  cleanReadmeFrontPageUrl();
+  tagReadmeAndFileBranches();
+  enhanceReleasesSection();
+  enhanceRepoSidebarClutter();
+  parseBackticksInFrontPage();
+  injectRepoHeaderOwnerAvatar();
+  replaceForkSubmenuCreateWithForksList();
+  moveGreenCodeButtonBesideStar();
+  enhanceStackedLanguages();
+  mountMillerColumnsBrowser();
+  moveFileControlsIntoFileBrowser();
+  alignLanguagesWithFileBrowser(currentSettings);
+  updateStickySidebarEligibility();
+  tagBotTimelineItems();
+  enhanceFloatingCommentComposer();
+  applyCustomUserMods(currentSettings);
+}
+
+function initExtension(): void {
+  applyRootAttributes(currentSettings);
+
+  const chromeObj = (
+    globalThis as unknown as {
+      chrome?: {
+        storage?: {
+          sync?: {
+            get: (
+              defaults: ExtensionSettings,
+              cb: (res: ExtensionSettings) => void
+            ) => void;
+          };
+          onChanged?: { addListener: (cb: () => void) => void };
+        };
+      };
+    }
+  ).chrome;
+
+  if (chromeObj?.storage?.sync) {
+    chromeObj.storage.sync.get(DEFAULT_SETTINGS, (stored: ExtensionSettings) => {
+      currentSettings = { ...DEFAULT_SETTINGS, ...stored };
+      applyRootAttributes(currentSettings);
+      if (document.readyState !== 'loading') {
+        runDomPass();
+      }
+    });
+
+    chromeObj.storage.onChanged?.addListener(() => {
+      chromeObj.storage?.sync?.get(DEFAULT_SETTINGS, (updated: ExtensionSettings) => {
+        currentSettings = { ...DEFAULT_SETTINGS, ...updated };
+        applyRootAttributes(currentSettings);
+        runDomPass();
+      });
+    });
+  }
+
+  if (document.readyState !== 'loading') {
+    runDomPass();
+  } else {
+    document.addEventListener('DOMContentLoaded', runDomPass, { once: true });
+  }
+
+  window.addEventListener('load', () => {
+    runDomPass();
+    alignLanguagesWithFileBrowser(currentSettings);
+    syncFloatingComposerGeometry();
+  });
+  window.addEventListener('resize', () => {
+    alignLanguagesWithFileBrowser(currentSettings);
+    updateStickySidebarEligibility();
+    syncFloatingComposerGeometry();
+  });
+  window.addEventListener('popstate', runDomPass);
+  document.addEventListener('turbo:load', runDomPass);
+  document.addEventListener('turbo:render', runDomPass);
+  document.addEventListener('soft-nav:end', runDomPass);
+  document.addEventListener('pjax:end', runDomPass);
+
+  let rafPending = false;
+  const observer = new MutationObserver(() => {
+    if (rafPending) return;
+    rafPending = true;
+    requestAnimationFrame(() => {
+      rafPending = false;
+      runDomPass();
+    });
+  });
+
+  observer.observe(document, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ['open', 'aria-expanded', 'class'],
+  });
+}
+
+if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+  initExtension();
+}
+
+

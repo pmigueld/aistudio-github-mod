@@ -1,0 +1,72 @@
+name: Build & Package Chrome Extension (Fast Bun CI)
+
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - 'extension/**'
+      - 'scripts/build-extension.mjs'
+      - 'src/utils/**'
+      - 'package.json'
+      - 'bun.lock'
+      - '.github/workflows/build-extension.yml'
+  pull_request:
+    paths:
+      - 'extension/**'
+      - 'scripts/build-extension.mjs'
+      - 'src/utils/**'
+      - 'package.json'
+      - 'bun.lock'
+      - '.github/workflows/build-extension.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-mv3-extension:
+    name: Bun + esbuild MV3 Bundle & Test (<10s Runner Cost Optimization)
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Checkout repository (shallow depth=1 for speed)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Setup Bun runtime
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Cache Bun install store
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock', 'bun.lockb', 'package.json') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-
+
+      - name: Install dependencies with Bun
+        run: bun install
+
+      - name: Run unit tests with Bun
+        run: bun test
+
+      - name: Bundle Chrome MV3 extension via Bun + esbuild
+        run: bun run build:ext
+
+      - name: Package dist-extension into ZIP artifact
+        run: cd dist-extension && zip -r -9 ../github-ui-mods-mv3-extension.zip .
+
+      - name: Upload Chrome Web Store Ready Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: github-ui-mods-mv3-extension
+          path: github-ui-mods-mv3-extension.zip
+          retention-days: 14
+

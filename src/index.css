@@ -1,0 +1,104 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+    /* Ethan Schoonover Solarized Light */
+    --sol-bg: #fdf6e3;           /* base3: dominant canvas */
+    --sol-surface: #eee8d5;      /* base2: elevated cards, header, sidebar */
+    --sol-surface-alt: #f5efdc;  /* subtle interactive/input background */
+    --sol-surface-hover: #e5dec9;
+    --sol-border: #d8d0ba;       /* hairline divider */
+    --sol-border-strong: #c2b89f;
+
+    --sol-fg: #073642;           /* base02: crisp primary headings & labels */
+    --sol-fg-body: #586e75;      /* base01: body prose (AA on base3 & base2) */
+    --sol-fg-muted: #657b83;     /* base00: quiet metadata on base3 */
+
+    --sol-accent: #1d70ad;       /* Solarized blue darkened slightly for WCAG AA text on light */
+    --sol-accent-bg: #1e73b0;    /* Primary CTA solid background */
+    --sol-accent-hover: #175c8e;
+    --sol-accent-fg: #fdf6e3;    /* High-contrast text on primary CTA */
+    --sol-accent-soft: rgba(38, 139, 210, 0.11);
+
+    --sol-cyan: #1f7f78;
+    --sol-green: #5c6b00;
+    --sol-green-bg: rgba(133, 153, 0, 0.13);
+    --sol-green-border: rgba(133, 153, 0, 0.35);
+    --sol-yellow: #967200;
+    --sol-orange: #b84212;
+    --sol-red: #bf2623;
+    --sol-red-bg: rgba(220, 50, 47, 0.09);
+    --sol-red-border: rgba(220, 50, 47, 0.32);
+
+    color-scheme: light;
+  }
+
+  .dark {
+    /* Ethan Schoonover Solarized Dark */
+    --sol-bg: #002b36;           /* base03: dominant canvas */
+    --sol-surface: #073642;      /* base02: elevated cards, header, sidebar */
+    --sol-surface-alt: #0b3f4d;  /* subtle interactive/input background */
+    --sol-surface-hover: #104958;
+    --sol-border: #134a58;       /* hairline divider */
+    --sol-border-strong: #1f5f70;
+
+    --sol-fg: #eee8d5;           /* base2: crisp primary headings & labels */
+    --sol-fg-body: #93a1a1;      /* base1: body prose (AA on base03 & base02) */
+    --sol-fg-muted: #839496;     /* base0: quiet metadata on base03 */
+
+    --sol-accent: #4aa3e0;       /* Solarized blue lifted slightly for crisp AA contrast on dark */
+    --sol-accent-bg: #268bd2;    /* Primary CTA solid background */
+    --sol-accent-hover: #1f78b8;
+    --sol-accent-fg: #fdf6e3;    /* High-contrast text on primary CTA */
+    --sol-accent-soft: rgba(38, 139, 210, 0.16);
+
+    --sol-cyan: #2aa198;
+    --sol-green: #9ab300;
+    --sol-green-bg: rgba(133, 153, 0, 0.16);
+    --sol-green-border: rgba(133, 153, 0, 0.38);
+    --sol-yellow: #c99a00;
+    --sol-orange: #df5b25;
+    --sol-red: #eb524f;
+    --sol-red-bg: rgba(220, 50, 47, 0.15);
+    --sol-red-border: rgba(220, 50, 47, 0.38);
+
+    color-scheme: dark;
+  }
+
+  html {
+    background-color: var(--sol-bg);
+    color: var(--sol-fg);
+  }
+
+  body {
+    font-family: var(--font-sans);
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    background-color: var(--sol-bg);
+    color: var(--sol-fg);
+    transition: background-color 160ms cubic-bezier(0.16, 1, 0.3, 1),
+      color 160ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .dark body {
+    letter-spacing: 0.005em;
+  }
+
+  code, pre, .font-mono {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body {
+    transition: none;
+  }
+}
