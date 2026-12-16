@@ -389,6 +389,62 @@ html[data-cf-readme-top="true"][data-cf-repo-frontpage="true"] .markdown-body pr
 html[data-cf-readme-top="true"][data-cf-repo-frontpage="true"] .markdown-body .tab-size[data-tab-size="8"] {
   --tab-size: 4;
   tab-size: 4 !important;
+}
+/* Quick Jump-to-Files button at right end of branch/tag dropdown row */
+.cf-jump-files-btn {
+  display: inline-flex;
+  align-items: center;
+  align-self: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  margin-left: auto;
+  border-radius: 6px;
+  border: 1px solid var(--borderColor-default, #30363d);
+  background: var(--button-default-bgColor-rest, var(--bgColor-muted, #21262d));
+  color: var(--fgColor-default, #e6edf3);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  box-sizing: border-box;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+.cf-jump-files-btn[data-cf-push-right="false"] {
+  margin-left: 8px;
+}
+.cf-jump-files-btn[data-cf-jump-placement="readme"] {
+  height: 28px;
+  padding: 0 9px;
+  margin-left: 0;
+  margin-right: 4px;
+  font-size: 12px;
+}
+.cf-jump-files-btn:hover {
+  background: var(--button-default-bgColor-hover, rgba(110, 118, 129, 0.2));
+  border-color: var(--borderColor-accent-emphasis, #58a6ff);
+  color: var(--fgColor-accent, #58a6ff);
+}
+.cf-jump-files-btn:focus-visible {
+  outline: 2px solid var(--focus-outlineColor, #1f6feb);
+  outline-offset: 1px;
+}
+.cf-jump-files-btn svg {
+  flex-shrink: 0;
+  opacity: 0.85;
+}
+html[data-cf-readme-top="false"] .cf-jump-files-btn,
+html[data-cf-repo-frontpage="false"] .cf-jump-files-btn {
+  display: none !important;
+}
+[data-cf-files-highlight="true"] {
+  outline: 2px solid var(--borderColor-accent-emphasis, #58a6ff) !important;
+  outline-offset: 4px !important;
+  border-radius: 8px !important;
+  transition: outline-color 0.35s ease;
 }`);
   }
 
@@ -1402,6 +1458,306 @@ export function buildExtensionZipEntries(
         readmeResizeObserver.observe(mdBranch);
         observedReadmeBranch = mdBranch;
       }
+    }
+  }
+
+  let jumpFilesUiState = "hidden";
+  let jumpFilesHighlightTimer = null;
+  let jumpFilesHighlightedEl = null;
+
+  function setJumpFilesUiState(nextState) {
+    jumpFilesUiState = nextState;
+    if (document.documentElement) {
+      document.documentElement.setAttribute("data-cf-jump-files-state", nextState);
+    }
+  }
+
+  function clearJumpFilesHighlight() {
+    if (jumpFilesHighlightTimer !== null) {
+      window.clearTimeout(jumpFilesHighlightTimer);
+      jumpFilesHighlightTimer = null;
+    }
+    if (jumpFilesHighlightedEl) {
+      jumpFilesHighlightedEl.removeAttribute("data-cf-files-highlight");
+      jumpFilesHighlightedEl = null;
+    }
+  }
+
+  function findFilesScrollTarget() {
+    const candidates = [
+      document.querySelector('[data-cf-files-branch="true"]'),
+      document.querySelector(".cf-miller-wrapper"),
+      document.querySelector('table[aria-labelledby="folders-and-files"]'),
+      document.getElementById("folders-and-files"),
+    ];
+    for (let i = 0; i < candidates.length; i++) {
+      const el = candidates[i];
+      if (el && el.isConnected && el.getBoundingClientRect().height > 0) {
+        return el;
+      }
+    }
+    return candidates.find((el) => Boolean(el && el.isConnected)) || null;
+  }
+
+  function computeClampedFilesScrollY(targetEl, stickyOffset) {
+    const offset = typeof stickyOffset === "number" ? stickyOffset : 64;
+    const rect = targetEl.getBoundingClientRect();
+    const currentScrollY = Math.max(0, window.scrollY || window.pageYOffset || 0);
+    const docHeight = Math.max(
+      (document.documentElement && document.documentElement.scrollHeight) || 0,
+      (document.body && document.body.scrollHeight) || 0
+    );
+    const viewportHeight = Math.max(0, window.innerHeight || 0);
+    const maxScrollY = Math.max(0, docHeight - viewportHeight);
+    const rawTarget = Math.round(rect.top + currentScrollY - offset);
+    return Math.min(maxScrollY, Math.max(0, rawTarget));
+  }
+
+  function hasVisibleInteractiveChild(el) {
+    const controls = el.querySelectorAll("button, a, input, summary, select");
+    for (let i = 0; i < controls.length; i++) {
+      const c = controls[i];
+      if (c.hasAttribute("data-cf-jump-files") || c.hasAttribute("data-cf-hidden-dup")) continue;
+      const r = c.getBoundingClientRect();
+      if (r.width > 4 && r.height > 4) return true;
+    }
+    return false;
+  }
+
+  function findBranchRowActionMount() {
+    const branchBtn =
+      document.getElementById("ref-picker-repos-header-ref-selector") ||
+      document.querySelector(
+        'button[data-telemetry-action="code_view.ref_selector.open"], #branch-select-menu, .branch-select-menu'
+      );
+    if (!branchBtn) return null;
+
+    const branchesOrTagsLink = document.querySelector(
+      'a[aria-label="Go to Branches page"], a[aria-label="Go to Tags page"], a[href$="/branches"], a[href$="/tags"]'
+    );
+
+    let leftGroup = branchBtn.parentElement;
+    if (branchesOrTagsLink) {
+      const branchAncestors = new Set();
+      let cur = branchBtn;
+      while (cur && cur !== document.body) {
+        branchAncestors.add(cur);
+        cur = cur.parentElement;
+      }
+      let lca = branchesOrTagsLink;
+      while (lca && !branchAncestors.has(lca)) {
+        lca = lca.parentElement;
+      }
+      if (lca && lca !== document.body && !lca.hasAttribute("data-cf-lca-container")) {
+        leftGroup = lca;
+      }
+    }
+    if (!leftGroup) return null;
+
+    let rowContainer = leftGroup;
+    if (!leftGroup.classList.contains("file-navigation")) {
+      const parent = leftGroup.parentElement;
+      if (
+        parent &&
+        parent !== document.body &&
+        !parent.hasAttribute("data-cf-lca-container") &&
+        !parent.classList.contains("Layout-main")
+      ) {
+        const parentStyle = window.getComputedStyle(parent);
+        const isHorizontalRow =
+          (parentStyle.display === "flex" || parentStyle.display === "inline-flex") &&
+          parentStyle.flexDirection !== "column";
+        if (isHorizontalRow) {
+          rowContainer = parent;
+        }
+      }
+    }
+
+    if (rowContainer !== leftGroup) {
+      const siblings = Array.from(rowContainer.children);
+      for (let i = siblings.length - 1; i >= 0; i--) {
+        const sib = siblings[i];
+        if (sib === leftGroup || sib.hasAttribute("data-cf-jump-files")) continue;
+        if (hasVisibleInteractiveChild(sib)) {
+          const sibStyle = window.getComputedStyle(sib);
+          if (
+            (sibStyle.display === "flex" || sibStyle.display === "inline-flex") &&
+            sibStyle.flexDirection !== "column"
+          ) {
+            return {
+              container: sib,
+              insertBeforeEl: null,
+              placement: "branch",
+              pushRight: false,
+            };
+          }
+          return {
+            container: rowContainer,
+            insertBeforeEl: null,
+            placement: "branch",
+            pushRight: false,
+          };
+        }
+      }
+    }
+
+    return {
+      container: rowContainer,
+      insertBeforeEl: null,
+      placement: "branch",
+      pushRight: true,
+    };
+  }
+
+  function findReadmeHeaderActionMount() {
+    const mdArticle = document.querySelector("article.markdown-body");
+    const readmeRoot =
+      document.querySelector('[data-cf-readme-branch="true"]') ||
+      document.getElementById("readme") ||
+      document.querySelector('[data-testid="readme"]') ||
+      (mdArticle && mdArticle.parentElement && mdArticle.parentElement.parentElement);
+    if (!readmeRoot) return null;
+
+    const outlineBtn = readmeRoot.querySelector(
+      'button[data-telemetry-action="repo.overview.open_outline_menu"], button[aria-label="Outline"], button[aria-label="Table of contents"], summary[aria-label="Table of Contents"]'
+    );
+    const editBtn = readmeRoot.querySelector(
+      'a[aria-label="Edit file"], a[aria-label="Edit this file"], button[aria-label="Edit file"]'
+    );
+    const copilotBtn = readmeRoot.querySelector(
+      'button[aria-label*="Copilot" i], button[data-testid*="copilot" i]'
+    );
+    const slotEl = readmeRoot.querySelector('[class*="readmeHeaderSlot"]');
+    const navEl = readmeRoot.querySelector('nav[aria-label="Repository files"]');
+
+    const headerRow =
+      (slotEl && slotEl.parentElement) ||
+      (navEl && navEl.parentElement) ||
+      (outlineBtn && outlineBtn.closest('.Box-header, [itemtype="https://schema.org/abstract"]')) ||
+      (outlineBtn && outlineBtn.parentElement) ||
+      readmeRoot.querySelector(".Box-header, .js-sticky");
+
+    if (!headerRow) return null;
+
+    const rightActionCandidates = [editBtn, copilotBtn, outlineBtn].filter(
+      (el) => Boolean(el && headerRow.contains(el))
+    );
+
+    if (rightActionCandidates.length > 0) {
+      const directChildren = Array.from(headerRow.children);
+      let earliestChild = null;
+      let earliestIdx = Number.POSITIVE_INFINITY;
+
+      for (let i = 0; i < rightActionCandidates.length; i++) {
+        let node = rightActionCandidates[i];
+        while (node && node.parentElement !== headerRow) {
+          node = node.parentElement;
+        }
+        if (!node) continue;
+        if (slotEl && node === slotEl) {
+          return { container: slotEl, insertBeforeEl: slotEl.firstChild, placement: "readme", pushRight: false };
+        }
+        const idx = directChildren.indexOf(node);
+        if (idx >= 0 && idx < earliestIdx) {
+          earliestIdx = idx;
+          earliestChild = node;
+        }
+      }
+      if (earliestChild) {
+        return { container: headerRow, insertBeforeEl: earliestChild, placement: "readme", pushRight: false };
+      }
+    }
+
+    if (slotEl) {
+      return { container: slotEl, insertBeforeEl: null, placement: "readme", pushRight: false };
+    }
+
+    return { container: headerRow, insertBeforeEl: null, placement: "readme", pushRight: false };
+  }
+
+  function handleJumpToFilesClick() {
+    const filesTarget = findFilesScrollTarget();
+    if (!filesTarget) return;
+
+    const targetY = computeClampedFilesScrollY(filesTarget, 64);
+    const prefersReducedMotion =
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    window.scrollTo({
+      top: targetY,
+      behavior: prefersReducedMotion ? "auto" : "smooth",
+    });
+
+    clearJumpFilesHighlight();
+    const highlightTarget = document.querySelector(".cf-miller-wrapper") || filesTarget;
+    if (highlightTarget && highlightTarget.getBoundingClientRect().height > 0) {
+      highlightTarget.setAttribute("data-cf-files-highlight", "true");
+      jumpFilesHighlightedEl = highlightTarget;
+    }
+    setJumpFilesUiState("jumping");
+
+    jumpFilesHighlightTimer = window.setTimeout(() => {
+      clearJumpFilesHighlight();
+      if (jumpFilesUiState === "jumping") {
+        setJumpFilesUiState("ready");
+      }
+    }, 1500);
+  }
+
+  function enhanceJumpToFilesButton() {
+    const filesTarget = findFilesScrollTarget();
+    const mount = findBranchRowActionMount() || findReadmeHeaderActionMount();
+    const shouldShow = Boolean(
+      currentSettings.prioritizeReadme && isRepoFrontPage() && filesTarget && mount
+    );
+
+    const existingBtns = Array.from(document.querySelectorAll('[data-cf-jump-files="true"]'));
+
+    if (!shouldShow || !mount) {
+      existingBtns.forEach((btn) => btn.remove());
+      clearJumpFilesHighlight();
+      if (
+        jumpFilesUiState !== "hidden" ||
+        (document.documentElement && !document.documentElement.hasAttribute("data-cf-jump-files-state"))
+      ) {
+        setJumpFilesUiState("hidden");
+      }
+      return;
+    }
+
+    let activeBtn = existingBtns.find((btn) => btn.parentElement === mount.container) || null;
+    existingBtns.forEach((btn) => {
+      if (btn !== activeBtn) btn.remove();
+    });
+
+    if (!activeBtn) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "cf-jump-files-btn";
+      btn.setAttribute("data-cf-jump-files", "true");
+      btn.setAttribute("data-testid", "cf-jump-to-files-btn");
+      btn.setAttribute("aria-label", "Jump to files list");
+      btn.title = "Scroll down to repository files";
+      btn.innerHTML =
+        '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M1.75 1A1.75 1.75 0 0 0 0 2.75v10.5C0 14.216.784 15 1.75 15h12.5A1.75 1.75 0 0 0 16 13.25v-8.5A1.75 1.75 0 0 0 14.25 3H7.5a.25.25 0 0 1-.2-.1l-.9-1.2C6.07 1.26 5.55 1 5 1H1.75Z"></path></svg>' +
+        "<span>Files</span>" +
+        '<svg aria-hidden="true" width="12" height="12" viewBox="0 0 16 16" fill="currentColor"><path d="M13.03 8.22a.75.75 0 0 1 0 1.06l-4.25 4.25a.75.75 0 0 1-1.06 0L3.47 9.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018l2.97 2.97V3.75a.75.75 0 0 1 1.5 0v7.44l2.97-2.97a.75.75 0 0 1 1.06 0Z"></path></svg>';
+      btn.addEventListener("click", handleJumpToFilesClick);
+
+      if (mount.insertBeforeEl && mount.insertBeforeEl.parentElement === mount.container) {
+        mount.container.insertBefore(btn, mount.insertBeforeEl);
+      } else {
+        mount.container.appendChild(btn);
+      }
+      activeBtn = btn;
+    }
+
+    activeBtn.setAttribute("data-cf-jump-placement", mount.placement);
+    activeBtn.setAttribute("data-cf-push-right", String(mount.pushRight));
+
+    if (jumpFilesUiState === "hidden") {
+      setJumpFilesUiState("ready");
     }
   }
 
@@ -3462,6 +3818,7 @@ export function buildExtensionZipEntries(
     }
     cleanReadmeFrontPageUrl();
     tagReadmeAndFileBranches();
+    enhanceJumpToFilesButton();
     enhanceReleasesSection();
     enhanceRepoSidebarClutter();
     parseBackticksInFrontPage();

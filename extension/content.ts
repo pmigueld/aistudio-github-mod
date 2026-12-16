@@ -151,6 +151,322 @@ function tagReadmeAndFileBranches(): void {
   }
 }
 
+type JumpFilesUiState = 'hidden' | 'ready' | 'jumping';
+let jumpFilesUiState: JumpFilesUiState = 'hidden';
+let jumpFilesHighlightTimer: number | null = null;
+let jumpFilesHighlightedEl: HTMLElement | null = null;
+
+function setJumpFilesUiState(nextState: JumpFilesUiState): void {
+  jumpFilesUiState = nextState;
+  if (document.documentElement) {
+    document.documentElement.setAttribute('data-cf-jump-files-state', nextState);
+  }
+}
+
+function clearJumpFilesHighlight(): void {
+  if (jumpFilesHighlightTimer !== null) {
+    window.clearTimeout(jumpFilesHighlightTimer);
+    jumpFilesHighlightTimer = null;
+  }
+  if (jumpFilesHighlightedEl) {
+    jumpFilesHighlightedEl.removeAttribute('data-cf-files-highlight');
+    jumpFilesHighlightedEl = null;
+  }
+}
+
+function findFilesScrollTarget(): HTMLElement | null {
+  const candidates = [
+    document.querySelector<HTMLElement>('[data-cf-files-branch="true"]'),
+    document.querySelector<HTMLElement>('.cf-miller-wrapper'),
+    document.querySelector<HTMLElement>('table[aria-labelledby="folders-and-files"]'),
+    document.getElementById('folders-and-files'),
+  ];
+  for (const el of candidates) {
+    if (el && el.isConnected && el.getBoundingClientRect().height > 0) {
+      return el;
+    }
+  }
+  return candidates.find((el) => Boolean(el && el.isConnected)) || null;
+}
+
+function computeClampedFilesScrollY(targetEl: HTMLElement, stickyOffset = 64): number {
+  const rect = targetEl.getBoundingClientRect();
+  const currentScrollY = Math.max(0, window.scrollY || window.pageYOffset || 0);
+  const docHeight = Math.max(
+    document.documentElement?.scrollHeight || 0,
+    document.body?.scrollHeight || 0
+  );
+  const viewportHeight = Math.max(0, window.innerHeight || 0);
+  const maxScrollY = Math.max(0, docHeight - viewportHeight);
+  const rawTarget = Math.round(rect.top + currentScrollY - stickyOffset);
+  return Math.min(maxScrollY, Math.max(0, rawTarget));
+}
+
+interface JumpButtonMount {
+  container: HTMLElement;
+  insertBeforeEl: ChildNode | null;
+  placement: 'branch' | 'readme';
+  pushRight: boolean;
+}
+
+function hasVisibleInteractiveChild(el: HTMLElement): boolean {
+  const controls = el.querySelectorAll<HTMLElement>('button, a, input, summary, select');
+  for (let i = 0; i < controls.length; i++) {
+    const c = controls[i];
+    if (c.hasAttribute('data-cf-jump-files') || c.hasAttribute('data-cf-hidden-dup')) continue;
+    const r = c.getBoundingClientRect();
+    if (r.width > 4 && r.height > 4) return true;
+  }
+  return false;
+}
+
+function findBranchRowActionMount(): JumpButtonMount | null {
+  const branchBtn =
+    document.getElementById('ref-picker-repos-header-ref-selector') ||
+    document.querySelector<HTMLElement>(
+      'button[data-telemetry-action="code_view.ref_selector.open"], #branch-select-menu, .branch-select-menu'
+    );
+  if (!branchBtn) return null;
+
+  const branchesOrTagsLink = document.querySelector<HTMLElement>(
+    'a[aria-label="Go to Branches page"], a[aria-label="Go to Tags page"], a[href$="/branches"], a[href$="/tags"]'
+  );
+
+  let leftGroup: HTMLElement | null = branchBtn.parentElement;
+  if (branchesOrTagsLink) {
+    const branchAncestors = new Set<HTMLElement>();
+    let cur: HTMLElement | null = branchBtn;
+    while (cur && cur !== document.body) {
+      branchAncestors.add(cur);
+      cur = cur.parentElement;
+    }
+    let lca: HTMLElement | null = branchesOrTagsLink;
+    while (lca && !branchAncestors.has(lca)) {
+      lca = lca.parentElement;
+    }
+    if (lca && lca !== document.body && !lca.hasAttribute('data-cf-lca-container')) {
+      leftGroup = lca;
+    }
+  }
+  if (!leftGroup) return null;
+
+  // Classic GitHub uses .file-navigation directly as the full-width flex row;
+  // modern React GitHub wraps the left branch/tag group and right controls in a parent horizontal flex row.
+  let rowContainer: HTMLElement = leftGroup;
+  if (!leftGroup.classList.contains('file-navigation')) {
+    const parent = leftGroup.parentElement;
+    if (
+      parent &&
+      parent !== document.body &&
+      !parent.hasAttribute('data-cf-lca-container') &&
+      !parent.classList.contains('Layout-main')
+    ) {
+      const parentStyle = window.getComputedStyle(parent);
+      const isHorizontalRow =
+        (parentStyle.display === 'flex' || parentStyle.display === 'inline-flex') &&
+        parentStyle.flexDirection !== 'column';
+      if (isHorizontalRow) {
+        rowContainer = parent;
+      }
+    }
+  }
+
+  // If a right-side sibling container still holds visible controls (e.g. Go to file / Add file when Miller Columns is off),
+  // append at the end of that horizontal group so justify-content: space-between never splits it into the center.
+  if (rowContainer !== leftGroup) {
+    const siblings = Array.from(rowContainer.children) as HTMLElement[];
+    for (let i = siblings.length - 1; i >= 0; i--) {
+      const sib = siblings[i];
+      if (sib === leftGroup || sib.hasAttribute('data-cf-jump-files')) continue;
+      if (hasVisibleInteractiveChild(sib)) {
+        const sibStyle = window.getComputedStyle(sib);
+        if (
+          (sibStyle.display === 'flex' || sibStyle.display === 'inline-flex') &&
+          sibStyle.flexDirection !== 'column'
+        ) {
+          return {
+            container: sib,
+            insertBeforeEl: null,
+            placement: 'branch',
+            pushRight: false,
+          };
+        }
+        return {
+          container: rowContainer,
+          insertBeforeEl: null,
+          placement: 'branch',
+          pushRight: false,
+        };
+      }
+    }
+  }
+
+  return {
+    container: rowContainer,
+    insertBeforeEl: null,
+    placement: 'branch',
+    pushRight: true,
+  };
+}
+
+function findReadmeHeaderActionMount(): JumpButtonMount | null {
+  const readmeRoot =
+    document.querySelector<HTMLElement>('[data-cf-readme-branch="true"]') ||
+    document.getElementById('readme') ||
+    document.querySelector<HTMLElement>('[data-testid="readme"]') ||
+    document.querySelector<HTMLElement>('article.markdown-body')?.parentElement?.parentElement;
+  if (!readmeRoot) return null;
+
+  const outlineBtn = readmeRoot.querySelector<HTMLElement>(
+    'button[data-telemetry-action="repo.overview.open_outline_menu"], button[aria-label="Outline"], button[aria-label="Table of contents"], summary[aria-label="Table of Contents"]'
+  );
+  const editBtn = readmeRoot.querySelector<HTMLElement>(
+    'a[aria-label="Edit file"], a[aria-label="Edit this file"], button[aria-label="Edit file"]'
+  );
+  const copilotBtn = readmeRoot.querySelector<HTMLElement>(
+    'button[aria-label*="Copilot" i], button[data-testid*="copilot" i]'
+  );
+  const slotEl = readmeRoot.querySelector<HTMLElement>('[class*="readmeHeaderSlot"]');
+
+  const headerRow =
+    slotEl?.parentElement ||
+    readmeRoot.querySelector<HTMLElement>('nav[aria-label="Repository files"]')?.parentElement ||
+    outlineBtn?.closest<HTMLElement>('.Box-header, [itemtype="https://schema.org/abstract"]') ||
+    outlineBtn?.parentElement ||
+    readmeRoot.querySelector<HTMLElement>('.Box-header, .js-sticky');
+
+  if (!headerRow) return null;
+
+  const rightActionCandidates = [editBtn, copilotBtn, outlineBtn].filter(
+    (el): el is HTMLElement => Boolean(el && headerRow.contains(el))
+  );
+
+  if (rightActionCandidates.length > 0) {
+    const directChildren = Array.from(headerRow.children);
+    let earliestChild: HTMLElement | null = null;
+    let earliestIdx = Number.POSITIVE_INFINITY;
+
+    for (const candidate of rightActionCandidates) {
+      let node: HTMLElement | null = candidate;
+      while (node && node.parentElement !== headerRow) {
+        node = node.parentElement;
+      }
+      if (!node) continue;
+      if (slotEl && node === slotEl) {
+        return { container: slotEl, insertBeforeEl: slotEl.firstChild, placement: 'readme', pushRight: false };
+      }
+      const idx = directChildren.indexOf(node);
+      if (idx >= 0 && idx < earliestIdx) {
+        earliestIdx = idx;
+        earliestChild = node;
+      }
+    }
+    if (earliestChild) {
+      return { container: headerRow, insertBeforeEl: earliestChild, placement: 'readme', pushRight: false };
+    }
+  }
+
+  if (slotEl) {
+    return { container: slotEl, insertBeforeEl: null, placement: 'readme', pushRight: false };
+  }
+
+  return { container: headerRow, insertBeforeEl: null, placement: 'readme', pushRight: false };
+}
+
+function handleJumpToFilesClick(): void {
+  const filesTarget = findFilesScrollTarget();
+  if (!filesTarget) return;
+
+  const targetY = computeClampedFilesScrollY(filesTarget, 64);
+  const prefersReducedMotion =
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  window.scrollTo({
+    top: targetY,
+    behavior: prefersReducedMotion ? 'auto' : 'smooth',
+  });
+
+  clearJumpFilesHighlight();
+  const highlightTarget =
+    document.querySelector<HTMLElement>('.cf-miller-wrapper') || filesTarget;
+  if (highlightTarget && highlightTarget.getBoundingClientRect().height > 0) {
+    highlightTarget.setAttribute('data-cf-files-highlight', 'true');
+    jumpFilesHighlightedEl = highlightTarget;
+  }
+  setJumpFilesUiState('jumping');
+
+  jumpFilesHighlightTimer = window.setTimeout(() => {
+    clearJumpFilesHighlight();
+    if (jumpFilesUiState === 'jumping') {
+      setJumpFilesUiState('ready');
+    }
+  }, 1500);
+}
+
+/**
+ * Adds a compact Primer-styled "Files" jump button at the right end of the
+ * branch dropdown / Branches / Tags row above the README (falling back to the
+ * README header bar if no branch row exists) whenever README is prioritized at the top.
+ */
+function enhanceJumpToFilesButton(): void {
+  const filesTarget = findFilesScrollTarget();
+  const mount = findBranchRowActionMount() || findReadmeHeaderActionMount();
+  const shouldShow = Boolean(
+    currentSettings.prioritizeReadme && isRepoFrontPage() && filesTarget && mount
+  );
+
+  const existingBtns = Array.from(
+    document.querySelectorAll<HTMLButtonElement>('[data-cf-jump-files="true"]')
+  );
+
+  if (!shouldShow || !mount) {
+    existingBtns.forEach((btn) => btn.remove());
+    clearJumpFilesHighlight();
+    if (jumpFilesUiState !== 'hidden') {
+      setJumpFilesUiState('hidden');
+    } else if (document.documentElement && !document.documentElement.hasAttribute('data-cf-jump-files-state')) {
+      setJumpFilesUiState('hidden');
+    }
+    return;
+  }
+
+  // Keep a single button instance cleanly mounted in the target row
+  let activeBtn = existingBtns.find((btn) => btn.parentElement === mount.container) || null;
+  existingBtns.forEach((btn) => {
+    if (btn !== activeBtn) btn.remove();
+  });
+
+  if (!activeBtn) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'cf-jump-files-btn';
+    btn.setAttribute('data-cf-jump-files', 'true');
+    btn.setAttribute('data-testid', 'cf-jump-to-files-btn');
+    btn.setAttribute('aria-label', 'Jump to files list');
+    btn.title = 'Scroll down to repository files';
+    btn.innerHTML =
+      '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M1.75 1A1.75 1.75 0 0 0 0 2.75v10.5C0 14.216.784 15 1.75 15h12.5A1.75 1.75 0 0 0 16 13.25v-8.5A1.75 1.75 0 0 0 14.25 3H7.5a.25.25 0 0 1-.2-.1l-.9-1.2C6.07 1.26 5.55 1 5 1H1.75Z"></path></svg>' +
+      '<span>Files</span>' +
+      '<svg aria-hidden="true" width="12" height="12" viewBox="0 0 16 16" fill="currentColor"><path d="M13.03 8.22a.75.75 0 0 1 0 1.06l-4.25 4.25a.75.75 0 0 1-1.06 0L3.47 9.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018l2.97 2.97V3.75a.75.75 0 0 1 1.5 0v7.44l2.97-2.97a.75.75 0 0 1 1.06 0Z"></path></svg>';
+    btn.addEventListener('click', handleJumpToFilesClick);
+
+    if (mount.insertBeforeEl && mount.insertBeforeEl.parentElement === mount.container) {
+      mount.container.insertBefore(btn, mount.insertBeforeEl);
+    } else {
+      mount.container.appendChild(btn);
+    }
+    activeBtn = btn;
+  }
+
+  activeBtn.setAttribute('data-cf-jump-placement', mount.placement);
+  activeBtn.setAttribute('data-cf-push-right', String(mount.pushRight));
+
+  if (jumpFilesUiState === 'hidden') {
+    setJumpFilesUiState('ready');
+  }
+}
+
 /**
  * Tags the sidebar Languages <ul> so both CSS Modules (`ul[class*="languageList"]`)
  * and older GitHub markup stack one language and its percentage per row without right gaps.
@@ -2550,6 +2866,7 @@ function runDomPass(): void {
   }
   cleanReadmeFrontPageUrl();
   tagReadmeAndFileBranches();
+  enhanceJumpToFilesButton();
   enhanceReleasesSection();
   enhanceRepoSidebarClutter();
   parseBackticksInFrontPage();

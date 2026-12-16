@@ -714,7 +714,13 @@ test('generated content.js executes cleanly at document_start without throwing r
     domReadyHandlers.forEach((fn) => fn());
   }, 'runDomPass() must execute cleanly on DOMContentLoaded');
   assert.equal(rootAttrs.get('data-cf-repo-frontpage'), 'true');
+  assert.equal(rootAttrs.get('data-cf-jump-files-state'), 'hidden');
+
+  const stylesCss = String(entries.find((e) => e.filename === 'styles.css')?.content ?? '');
+  assert.ok(stylesCss.includes('.cf-jump-files-btn'), 'generated styles.css must style the Jump-to-Files button');
+  assert.ok(contentJs.includes('enhanceJumpToFilesButton'), 'generated content.js must include enhanceJumpToFilesButton');
 });
+
 
 
 

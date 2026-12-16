@@ -27,6 +27,70 @@ html[data-cf-readme-top="true"][data-cf-repo-frontpage="true"] .markdown-body .t
   tab-size: 4 !important;
 }
 
+/* Quick Jump-to-Files button at the right end of the branch/tag dropdown row (visible when README is hoisted) */
+.cf-jump-files-btn {
+  display: inline-flex;
+  align-items: center;
+  align-self: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  margin-left: auto;
+  border-radius: 6px;
+  border: 1px solid var(--borderColor-default, #30363d);
+  background: var(--button-default-bgColor-rest, var(--bgColor-muted, #21262d));
+  color: var(--fgColor-default, #e6edf3);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  box-sizing: border-box;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.cf-jump-files-btn[data-cf-push-right="false"] {
+  margin-left: 8px;
+}
+
+.cf-jump-files-btn[data-cf-jump-placement="readme"] {
+  height: 28px;
+  padding: 0 9px;
+  margin-left: 0;
+  margin-right: 4px;
+  font-size: 12px;
+}
+
+.cf-jump-files-btn:hover {
+  background: var(--button-default-bgColor-hover, rgba(110, 118, 129, 0.2));
+  border-color: var(--borderColor-accent-emphasis, #58a6ff);
+  color: var(--fgColor-accent, #58a6ff);
+}
+
+.cf-jump-files-btn:focus-visible {
+  outline: 2px solid var(--focus-outlineColor, #1f6feb);
+  outline-offset: 1px;
+}
+
+.cf-jump-files-btn svg {
+  flex-shrink: 0;
+  opacity: 0.85;
+}
+
+html[data-cf-readme-top="false"] .cf-jump-files-btn,
+html[data-cf-repo-frontpage="false"] .cf-jump-files-btn {
+  display: none !important;
+}
+
+[data-cf-files-highlight="true"] {
+  outline: 2px solid var(--borderColor-accent-emphasis, #58a6ff) !important;
+  outline-offset: 4px !important;
+  border-radius: 8px !important;
+  transition: outline-color 0.35s ease;
+}
+
 /* 2. Move Releases Section Above About Section & Highlight Latest Version */
 html[data-cf-releases-top="true"] [data-cf-sidebar-grid="true"] {
   display: flex !important;
