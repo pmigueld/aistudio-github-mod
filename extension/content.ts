@@ -1642,8 +1642,1186 @@ async function fetchDirectoryChildren(
   return [];
 }
 
+/* ============================================================================
+ * Performant Virtualized File Preview Modal (Double-Click File in Browser)
+ * ============================================================================ */
+
+type FilePreviewModalState =
+  | 'closed'
+  | 'loading'
+  | 'ready'
+  | 'too_large'
+  | 'binary'
+  | 'error';
+
+type FilePreviewRenderMode = 'highlighted' | 'plaintext';
+
+type RawStyleDirective =
+  | readonly [number, number, string]
+  | { start: number; end: number; cssClass?: string; className?: string };
+
+interface ParsedModalBlob {
+  filename: string;
+  language: string | null;
+  byteSize: number | null;
+  formattedSize: string | null;
+  lineCount: number;
+  tabSize: number;
+  rawBlobUrl: string | null;
+  rawLines: string[];
+  stylingDirectives: RawStyleDirective[][] | null;
+  colorizedLines: string[] | null;
+  mode: FilePreviewRenderMode;
+  isLarge: boolean;
+  isTruncated: boolean;
+  isBinary: boolean;
+  isImage: boolean;
+}
+
+type CachedPreviewOutcome =
+  | { kind: 'ready'; preview: ParsedModalBlob }
+  | { kind: 'too_large'; reason: string; byteSize: number | null; lineCount: number }
+  | { kind: 'binary'; reason: string; byteSize: number | null; isImage: boolean };
+
+const CF_MAX_PREVIEW_BYTES = 512 * 1024; // 512 KB
+const CF_MAX_PREVIEW_LINES = 10_000;
+const CF_MAX_ENVELOPE_BYTES = 6 * 1024 * 1024; // 6 MB network stream abort cap
+const CF_CODE_ROW_HEIGHT = 20;
+const CF_VIRTUAL_OVERSCAN = 24;
+const CF_PREVIEW_CACHE_LIMIT = 12;
+const CF_SAFE_PL_CLASS_RE = /^pl-[a-z0-9-]+(?:\s+pl-[a-z0-9-]+)*$/i;
+
+const filePreviewCache = new Map<string, CachedPreviewOutcome>();
+
+function formatPreviewBytes(bytes: number | null | undefined): string {
+  if (bytes == null || !Number.isFinite(bytes) || bytes < 0) return 'Unknown size';
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  if (bytes < 1024 * 1024) {
+    const kb = bytes / 1024;
+    return `${kb >= 100 ? Math.round(kb) : Number(kb.toFixed(1))} KB`;
+  }
+  return `${Number((bytes / (1024 * 1024)).toFixed(2))} MB`;
+}
+
+function parsePreviewSizeLabel(label: string | null | undefined): number | null {
+  if (!label || typeof label !== 'string') return null;
+  const match = label.trim().match(/^([\d,.]+)\s*(bytes?|b|kb|kib|mb|mib|gb|gib)$/i);
+  if (!match) return null;
+  const num = Number(match[1].replace(/,/g, ''));
+  if (!Number.isFinite(num) || num < 0) return null;
+  const unit = match[2].toLowerCase();
+  if (unit === 'b' || unit === 'byte' || unit === 'bytes') return Math.round(num);
+  if (unit === 'kb' || unit === 'kib') return Math.round(num * 1024);
+  if (unit === 'mb' || unit === 'mib') return Math.round(num * 1024 * 1024);
+  if (unit === 'gb' || unit === 'gib') return Math.round(num * 1024 * 1024 * 1024);
+  return null;
+}
+
+function estimatePreviewLinesBytes(lines: readonly string[]): number {
+  let total = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    for (let j = 0; j < line.length; j++) {
+      const code = line.charCodeAt(j);
+      if (code < 0x80) total += 1;
+      else if (code < 0x800) total += 2;
+      else if (code >= 0xd800 && code <= 0xdbff) {
+        total += 4;
+        j++;
+      } else {
+        total += 3;
+      }
+    }
+    if (i < lines.length - 1) total += 1;
+  }
+  return total;
+}
+
+function hasBinaryCharacters(lines: readonly string[]): boolean {
+  const sampleLimit = Math.min(lines.length, 40);
+  let checked = 0;
+  let ctrl = 0;
+  for (let i = 0; i < sampleLimit; i++) {
+    const line = lines[i];
+    const maxLen = Math.min(line.length, 256);
+    for (let j = 0; j < maxLen; j++) {
+      const code = line.charCodeAt(j);
+      if (code === 0) return true;
+      if (code < 32 && code !== 9 && code !== 10 && code !== 13) ctrl++;
+      checked++;
+    }
+  }
+  return checked > 24 && ctrl / checked > 0.15;
+}
+
+function extractEmbeddedBlobJsonFast(html: string): unknown | null {
+  if (!html) return null;
+  let markerIdx = html.indexOf('data-target="react-app.embeddedData"');
+  if (markerIdx === -1) markerIdx = html.indexOf("data-target='react-app.embeddedData'");
+  if (markerIdx === -1) return null;
+  const openEnd = html.indexOf('>', markerIdx);
+  if (openEnd === -1) return null;
+  const closeIdx = html.indexOf('</script>', openEnd + 1);
+  if (closeIdx === -1) return null;
+  const raw = html.slice(openEnd + 1, closeIdx).trim();
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+function hasUsableGitHubDirectives(directives: RawStyleDirective[][] | null | undefined): boolean {
+  if (!Array.isArray(directives) || directives.length === 0) return false;
+  for (let i = 0; i < directives.length; i++) {
+    const row = directives[i];
+    if (!Array.isArray(row) || row.length === 0) continue;
+    for (let j = 0; j < row.length; j++) {
+      const token = row[j];
+      const rawClass = Array.isArray(token)
+        ? token[2]
+        : token && typeof token === 'object'
+          ? ('cssClass' in token ? token.cssClass : undefined) ||
+            ('className' in token ? token.className : undefined)
+          : undefined;
+      if (typeof rawClass === 'string' && CF_SAFE_PL_CLASS_RE.test(rawClass.trim())) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+const CF_COLORIZED_SPAN_PROBE_RE =
+  /<span\b[^>]*\bclass\s*=\s*(?:"pl-[a-z0-9-\s]+"|'pl-[a-z0-9-\s]+'|pl-[a-z0-9-]+)/i;
+
+function hasUsableColorizedLines(colorizedLines: readonly string[] | null | undefined): boolean {
+  if (!Array.isArray(colorizedLines) || colorizedLines.length === 0) return false;
+  for (let i = 0; i < colorizedLines.length; i++) {
+    const line = colorizedLines[i];
+    if (typeof line === 'string' && CF_COLORIZED_SPAN_PROBE_RE.test(line)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function decodeBasicHtmlEntities(text: string): string {
+  if (!text || text.indexOf('&') === -1) return text;
+  return text.replace(
+    /&(?:#x([0-9a-fA-F]+)|#(\d+)|(lt|gt|amp|quot|apos|nbsp));/g,
+    (full, hex, dec, named) => {
+      if (hex) {
+        const cp = parseInt(hex, 16);
+        return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : full;
+      }
+      if (dec) {
+        const cp = parseInt(dec, 10);
+        return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : full;
+      }
+      switch (named) {
+        case 'lt':
+          return '<';
+        case 'gt':
+          return '>';
+        case 'amp':
+          return '&';
+        case 'quot':
+          return '"';
+        case 'apos':
+          return "'";
+        case 'nbsp':
+          return '\u00a0';
+        default:
+          return full;
+      }
+    }
+  );
+}
+
+function appendColorizedLineNodes(target: HTMLElement, colorizedHtml: string, fallbackText: string): void {
+  if (!colorizedHtml) {
+    target.textContent = fallbackText || ' ';
+    return;
+  }
+  const classStack: Array<string | null> = [];
+  const len = colorizedHtml.length;
+  let pos = 0;
+  let appended = 0;
+
+  const emitChunk = (rawChunk: string) => {
+    if (!rawChunk) return;
+    const decoded = decodeBasicHtmlEntities(rawChunk);
+    if (!decoded) return;
+    appended += decoded.length;
+    const activeClass = classStack.length > 0 ? classStack[classStack.length - 1] : null;
+    if (activeClass) {
+      const spanEl = document.createElement('span');
+      spanEl.className = activeClass;
+      spanEl.textContent = decoded;
+      target.appendChild(spanEl);
+    } else {
+      target.appendChild(document.createTextNode(decoded));
+    }
+  };
+
+  while (pos < len) {
+    const lt = colorizedHtml.indexOf('<', pos);
+    if (lt === -1) {
+      emitChunk(colorizedHtml.slice(pos));
+      break;
+    }
+    if (lt > pos) {
+      emitChunk(colorizedHtml.slice(pos, lt));
+    }
+    const gt = colorizedHtml.indexOf('>', lt + 1);
+    if (gt === -1) {
+      emitChunk(colorizedHtml.slice(lt));
+      break;
+    }
+    const tagBody = colorizedHtml.slice(lt + 1, gt).trim();
+    if (/^\/span\b/i.test(tagBody)) {
+      if (classStack.length > 0) classStack.pop();
+    } else if (/^span\b/i.test(tagBody)) {
+      const m = tagBody.match(/\bclass\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i);
+      const rawCls = m ? (m[1] ?? m[2] ?? m[3] ?? '').trim() : '';
+      const validCls = rawCls && CF_SAFE_PL_CLASS_RE.test(rawCls) ? rawCls : null;
+      const inherited = classStack.length > 0 ? classStack[classStack.length - 1] : null;
+      classStack.push(validCls ?? inherited);
+    }
+    pos = gt + 1;
+  }
+
+  if (appended === 0) {
+    target.textContent = ' ';
+  }
+}
+
+function parseGitHubEmbeddedBlob(rootJson: unknown, fallbackFilename: string): ParsedModalBlob | null {
+  if (!rootJson || typeof rootJson !== 'object') return null;
+  const root = rootJson as Record<string, unknown>;
+  const payload =
+    root.payload && typeof root.payload === 'object'
+      ? (root.payload as Record<string, unknown>)
+      : root;
+
+  const layoutRoute =
+    payload.codeViewBlobLayoutRoute && typeof payload.codeViewBlobLayoutRoute === 'object'
+      ? (payload.codeViewBlobLayoutRoute as Record<string, unknown>)
+      : null;
+  const styledBlob =
+    payload['codeViewBlobLayoutRoute.StyledBlob'] &&
+    typeof payload['codeViewBlobLayoutRoute.StyledBlob'] === 'object'
+      ? (payload['codeViewBlobLayoutRoute.StyledBlob'] as Record<string, unknown>)
+      : null;
+  const legacyBlob =
+    payload.blob && typeof payload.blob === 'object'
+      ? (payload.blob as Record<string, unknown>)
+      : null;
+  const blobMeta =
+    (layoutRoute?.blob && typeof layoutRoute.blob === 'object'
+      ? (layoutRoute.blob as Record<string, unknown>)
+      : null) || legacyBlob;
+
+  if (!blobMeta && !styledBlob) return null;
+
+  const rawLinesSource = styledBlob?.rawLines ?? legacyBlob?.rawLines ?? blobMeta?.rawLines;
+  const rawLines = Array.isArray(rawLinesSource)
+    ? rawLinesSource.map((l) => (typeof l === 'string' ? l : String(l ?? '')))
+    : [];
+
+  const directivesSource =
+    styledBlob?.stylingDirectives ?? legacyBlob?.stylingDirectives ?? blobMeta?.stylingDirectives;
+  const stylingDirectives = Array.isArray(directivesSource)
+    ? (directivesSource as RawStyleDirective[][])
+    : null;
+
+  const colorizedSource =
+    styledBlob?.colorizedLines ?? legacyBlob?.colorizedLines ?? blobMeta?.colorizedLines;
+  const colorizedLines = Array.isArray(colorizedSource)
+    ? colorizedSource.map((l) => (typeof l === 'string' ? l : String(l ?? '')))
+    : null;
+
+  const headerInfo =
+    blobMeta?.headerInfo && typeof blobMeta.headerInfo === 'object'
+      ? (blobMeta.headerInfo as Record<string, unknown>)
+      : null;
+  const blobSizeLabel =
+    typeof headerInfo?.blobSize === 'string' ? headerInfo.blobSize.trim() : null;
+  const parsedLabelBytes = parsePreviewSizeLabel(blobSizeLabel);
+  const estimatedBytes = rawLines.length > 0 ? estimatePreviewLinesBytes(rawLines) : null;
+  const byteSize =
+    parsedLabelBytes !== null && estimatedBytes !== null
+      ? Math.max(parsedLabelBytes, estimatedBytes)
+      : parsedLabelBytes ?? estimatedBytes;
+
+  const lineInfo =
+    headerInfo?.lineInfo && typeof headerInfo.lineInfo === 'object'
+      ? (headerInfo.lineInfo as Record<string, unknown>)
+      : null;
+  const reportedLoc =
+    typeof lineInfo?.truncatedLoc === 'string' && /^\d+$/.test(lineInfo.truncatedLoc)
+      ? Number(lineInfo.truncatedLoc)
+      : null;
+  const lineCount = rawLines.length > 0 ? rawLines.length : reportedLoc ?? 0;
+
+  const isImage = Boolean(blobMeta?.image);
+  const viewable = blobMeta?.viewable;
+  const isLarge = Boolean(blobMeta?.large);
+  const isTruncated = Boolean(blobMeta?.truncated);
+  const isBinary =
+    isImage ||
+    Boolean(blobMeta?.isBinary) ||
+    (viewable === false && !isLarge && !isTruncated && rawLines.length === 0);
+
+  const language =
+    typeof blobMeta?.language === 'string' && blobMeta.language.trim()
+      ? blobMeta.language.trim()
+      : null;
+  const rawTab = Number(blobMeta?.tabSize);
+  const tabSize = Number.isFinite(rawTab) && rawTab >= 1 && rawTab <= 16 ? Math.round(rawTab) : 4;
+  const rawBlobUrl =
+    typeof blobMeta?.rawBlobUrl === 'string' && blobMeta.rawBlobUrl.trim()
+      ? blobMeta.rawBlobUrl.trim()
+      : null;
+  const filename =
+    typeof blobMeta?.displayName === 'string' && blobMeta.displayName.trim()
+      ? blobMeta.displayName.trim()
+      : fallbackFilename;
+
+  return {
+    filename,
+    language,
+    byteSize,
+    formattedSize: blobSizeLabel || (byteSize !== null ? formatPreviewBytes(byteSize) : null),
+    lineCount,
+    tabSize,
+    rawBlobUrl,
+    rawLines,
+    stylingDirectives,
+    colorizedLines,
+    mode:
+      hasUsableGitHubDirectives(stylingDirectives) || hasUsableColorizedLines(colorizedLines)
+        ? 'highlighted'
+        : 'plaintext',
+    isLarge,
+    isTruncated,
+    isBinary,
+    isImage,
+  };
+}
+
+function appendHighlightedLineNodes(
+  target: HTMLElement,
+  lineText: string,
+  directives: readonly RawStyleDirective[] | undefined
+): void {
+  if (!lineText) {
+    target.textContent = ' ';
+    return;
+  }
+  if (!Array.isArray(directives) || directives.length === 0) {
+    target.textContent = lineText;
+    return;
+  }
+
+  const len = lineText.length;
+  const spans: Array<{ start: number; end: number; cls: string }> = [];
+  for (let i = 0; i < directives.length; i++) {
+    const item = directives[i];
+    let rawStart: number;
+    let rawEnd: number;
+    let rawClass: unknown;
+    if (Array.isArray(item)) {
+      rawStart = Number(item[0]);
+      rawEnd = Number(item[1]);
+      rawClass = item[2];
+    } else if (item && typeof item === 'object') {
+      rawStart = Number(item.start);
+      rawEnd = Number(item.end);
+      rawClass = item.cssClass ?? item.className;
+    } else {
+      continue;
+    }
+    if (!Number.isFinite(rawStart) || !Number.isFinite(rawEnd)) continue;
+    const start = Math.max(0, Math.min(len, Math.floor(rawStart)));
+    const end = Math.max(0, Math.min(len, Math.floor(rawEnd)));
+    if (end <= start) continue;
+    if (typeof rawClass !== 'string') continue;
+    const cls = rawClass.trim();
+    if (!cls || !CF_SAFE_PL_CLASS_RE.test(cls)) continue;
+    spans.push({ start, end, cls });
+  }
+
+  if (spans.length === 0) {
+    target.textContent = lineText;
+    return;
+  }
+
+  spans.sort((a, b) => (a.start !== b.start ? a.start - b.start : b.end - a.end));
+  let cursor = 0;
+  for (let i = 0; i < spans.length; i++) {
+    const sp = spans[i];
+    const start = Math.max(cursor, sp.start);
+    if (start >= sp.end) continue;
+    if (start > cursor) {
+      target.appendChild(document.createTextNode(lineText.slice(cursor, start)));
+    }
+    const spanEl = document.createElement('span');
+    spanEl.className = sp.cls;
+    spanEl.textContent = lineText.slice(start, sp.end);
+    target.appendChild(spanEl);
+    cursor = sp.end;
+  }
+  if (cursor < len) {
+    target.appendChild(document.createTextNode(lineText.slice(cursor)));
+  }
+}
+
+interface FilePreviewModalController {
+  state: FilePreviewModalState;
+  requestId: number;
+  abortController: AbortController | null;
+  target: TreeEntry | null;
+  preview: ParsedModalBlob | null;
+  triggerEl: HTMLElement | null;
+  priorBodyOverflow: string;
+  renderedStart: number;
+  renderedEnd: number;
+  scrollRafId: number | null;
+  copyTimerId: number | null;
+  backdropEl: HTMLElement | null;
+  titleEl: HTMLElement | null;
+  metaEl: HTMLElement | null;
+  copyBtn: HTMLButtonElement | null;
+  openOriginalLink: HTMLAnchorElement | null;
+  closeBtn: HTMLButtonElement | null;
+  loadingTextEl: HTMLElement | null;
+  noticeTitleEl: HTMLElement | null;
+  noticeDescEl: HTMLElement | null;
+  noticeMetaEl: HTMLElement | null;
+  noticeOriginalLink: HTMLAnchorElement | null;
+  noticeRetryBtn: HTMLButtonElement | null;
+  viewportEl: HTMLElement | null;
+  spacerEl: HTMLElement | null;
+  sliceEl: HTMLElement | null;
+  keydownBound: boolean;
+}
+
+const filePreviewCtrl: FilePreviewModalController = {
+  state: 'closed',
+  requestId: 0,
+  abortController: null,
+  target: null,
+  preview: null,
+  triggerEl: null,
+  priorBodyOverflow: '',
+  renderedStart: -1,
+  renderedEnd: -1,
+  scrollRafId: null,
+  copyTimerId: null,
+  backdropEl: null,
+  titleEl: null,
+  metaEl: null,
+  copyBtn: null,
+  openOriginalLink: null,
+  closeBtn: null,
+  loadingTextEl: null,
+  noticeTitleEl: null,
+  noticeDescEl: null,
+  noticeMetaEl: null,
+  noticeOriginalLink: null,
+  noticeRetryBtn: null,
+  viewportEl: null,
+  spacerEl: null,
+  sliceEl: null,
+  keydownBound: false,
+};
+
+function cachePreviewOutcome(url: string, outcome: CachedPreviewOutcome): void {
+  if (filePreviewCache.has(url)) {
+    filePreviewCache.delete(url);
+  } else if (filePreviewCache.size >= CF_PREVIEW_CACHE_LIMIT) {
+    const oldest = filePreviewCache.keys().next().value;
+    if (oldest) filePreviewCache.delete(oldest);
+  }
+  filePreviewCache.set(url, outcome);
+}
+
+function renderVirtualFileSlice(force = false): void {
+  const preview = filePreviewCtrl.preview;
+  const viewport = filePreviewCtrl.viewportEl;
+  const slice = filePreviewCtrl.sliceEl;
+  if (!preview || !viewport || !slice || filePreviewCtrl.state !== 'ready') return;
+
+  const totalLines = preview.rawLines.length;
+  if (totalLines === 0) {
+    if (force || filePreviewCtrl.renderedStart !== 0 || filePreviewCtrl.renderedEnd !== 0) {
+      filePreviewCtrl.renderedStart = 0;
+      filePreviewCtrl.renderedEnd = 0;
+      slice.style.transform = 'translateY(0px)';
+      slice.innerHTML = '';
+      const emptyRow = document.createElement('div');
+      emptyRow.className = 'cf-file-line';
+      emptyRow.setAttribute('data-row-parity', 'odd');
+      const ln = document.createElement('span');
+      ln.className = 'cf-file-ln';
+      ln.textContent = '1';
+      const code = document.createElement('span');
+      code.className = 'cf-file-code';
+      code.textContent = '(Empty file)';
+      emptyRow.appendChild(ln);
+      emptyRow.appendChild(code);
+      slice.appendChild(emptyRow);
+    }
+    return;
+  }
+
+  const viewportHeight = Math.max(CF_CODE_ROW_HEIGHT, viewport.clientHeight || 560);
+  const totalHeight = totalLines * CF_CODE_ROW_HEIGHT;
+  const maxScroll = Math.max(0, totalHeight - viewportHeight);
+  const scrollTop = Math.min(maxScroll, Math.max(0, viewport.scrollTop || 0));
+
+  const firstVisible = Math.floor(scrollTop / CF_CODE_ROW_HEIGHT);
+  const lastVisible = Math.ceil((scrollTop + viewportHeight) / CF_CODE_ROW_HEIGHT);
+  const startIndex = Math.max(0, Math.min(totalLines, firstVisible - CF_VIRTUAL_OVERSCAN));
+  const endIndex = Math.max(startIndex, Math.min(totalLines, lastVisible + CF_VIRTUAL_OVERSCAN));
+
+  if (!force && startIndex === filePreviewCtrl.renderedStart && endIndex === filePreviewCtrl.renderedEnd) {
+    return;
+  }
+
+  filePreviewCtrl.renderedStart = startIndex;
+  filePreviewCtrl.renderedEnd = endIndex;
+  slice.style.transform = `translateY(${startIndex * CF_CODE_ROW_HEIGHT}px)`;
+
+  const frag = document.createDocumentFragment();
+  const useDirectives =
+    preview.mode === 'highlighted' && hasUsableGitHubDirectives(preview.stylingDirectives);
+  const useColorized =
+    preview.mode === 'highlighted' && !useDirectives && Array.isArray(preview.colorizedLines);
+
+  for (let i = startIndex; i < endIndex; i++) {
+    const row = document.createElement('div');
+    row.className = 'cf-file-line';
+    row.setAttribute('data-line-number', String(i + 1));
+    row.setAttribute('data-row-parity', (i + 1) % 2 === 0 ? 'even' : 'odd');
+
+    const ln = document.createElement('span');
+    ln.className = 'cf-file-ln';
+    ln.textContent = String(i + 1);
+
+    const code = document.createElement('span');
+    code.className = 'cf-file-code';
+    const lineText = preview.rawLines[i] ?? '';
+    if (useDirectives) {
+      appendHighlightedLineNodes(code, lineText, preview.stylingDirectives?.[i]);
+    } else if (useColorized) {
+      appendColorizedLineNodes(code, preview.colorizedLines?.[i] ?? '', lineText);
+    } else {
+      code.textContent = lineText || ' ';
+    }
+
+    row.appendChild(ln);
+    row.appendChild(code);
+    frag.appendChild(row);
+  }
+
+  slice.replaceChildren(frag);
+}
+
+function setFilePreviewModalState(nextState: FilePreviewModalState): void {
+  const wasClosed = filePreviewCtrl.state === 'closed';
+  filePreviewCtrl.state = nextState;
+
+  if (filePreviewCtrl.backdropEl) {
+    filePreviewCtrl.backdropEl.setAttribute('data-cf-preview-state', nextState);
+  }
+  if (document.documentElement) {
+    document.documentElement.setAttribute('data-cf-file-preview-state', nextState);
+  }
+
+  if (nextState !== 'closed' && wasClosed && document.body) {
+    filePreviewCtrl.priorBodyOverflow = document.body.style.overflow || '';
+    document.body.style.overflow = 'hidden';
+  } else if (nextState === 'closed' && !wasClosed && document.body) {
+    document.body.style.overflow = filePreviewCtrl.priorBodyOverflow;
+  }
+}
+
+function closeFilePreviewModal(): void {
+  if (filePreviewCtrl.state === 'closed') return;
+  filePreviewCtrl.requestId += 1;
+  if (filePreviewCtrl.abortController) {
+    filePreviewCtrl.abortController.abort();
+    filePreviewCtrl.abortController = null;
+  }
+  if (filePreviewCtrl.scrollRafId !== null) {
+    cancelAnimationFrame(filePreviewCtrl.scrollRafId);
+    filePreviewCtrl.scrollRafId = null;
+  }
+  if (filePreviewCtrl.copyTimerId !== null) {
+    window.clearTimeout(filePreviewCtrl.copyTimerId);
+    filePreviewCtrl.copyTimerId = null;
+  }
+  const restoreEl = filePreviewCtrl.triggerEl;
+  filePreviewCtrl.target = null;
+  filePreviewCtrl.preview = null;
+  filePreviewCtrl.triggerEl = null;
+  filePreviewCtrl.renderedStart = -1;
+  filePreviewCtrl.renderedEnd = -1;
+  if (filePreviewCtrl.sliceEl) {
+    filePreviewCtrl.sliceEl.innerHTML = '';
+  }
+  setFilePreviewModalState('closed');
+  if (restoreEl && restoreEl.isConnected) {
+    try {
+      restoreEl.focus();
+    } catch {
+      // Ignore focus errors
+    }
+  }
+}
+
+function ensureFilePreviewModalMounted(): void {
+  if (!document.body) return;
+
+  if (!filePreviewCtrl.keydownBound) {
+    filePreviewCtrl.keydownBound = true;
+    document.addEventListener('keydown', (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && filePreviewCtrl.state !== 'closed') {
+        e.preventDefault();
+        e.stopPropagation();
+        closeFilePreviewModal();
+      }
+    });
+  }
+
+  if (filePreviewCtrl.backdropEl && filePreviewCtrl.backdropEl.isConnected) return;
+
+  const backdrop = document.createElement('div');
+  backdrop.className = 'cf-file-modal-backdrop';
+  backdrop.setAttribute('data-testid', 'cf-file-preview-backdrop');
+  backdrop.setAttribute('data-cf-preview-state', 'closed');
+  backdrop.setAttribute('data-cf-preview-mode', 'plaintext');
+  backdrop.addEventListener('click', (e) => {
+    if (e.target === backdrop) closeFilePreviewModal();
+  });
+
+  const dialog = document.createElement('div');
+  dialog.className = 'cf-file-modal-dialog';
+  dialog.setAttribute('role', 'dialog');
+  dialog.setAttribute('aria-modal', 'true');
+  dialog.setAttribute('aria-labelledby', 'cf-file-modal-title');
+  dialog.setAttribute('data-testid', 'cf-file-preview-modal');
+
+  const header = document.createElement('div');
+  header.className = 'cf-file-modal-header';
+
+  const titleGroup = document.createElement('div');
+  titleGroup.className = 'cf-file-modal-title-group';
+
+  const titleRow = document.createElement('div');
+  titleRow.className = 'cf-file-modal-title-row';
+  titleRow.innerHTML =
+    '<svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="currentColor"><path d="M2 1.75C2 .784 2.784 0 3.75 0h6.586c.464 0 .909.184 1.237.513l2.914 2.914c.329.328.513.773.513 1.237v9.586A1.75 1.75 0 0 1 13.25 16h-9.5A1.75 1.75 0 0 1 2 14.25Zm1.75-.25a.25.25 0 0 0-.25.25v12.5c0 .138.112.25.25.25h9.5a.25.25 0 0 0 .25-.25V6h-2.75A1.75 1.75 0 0 1 9 4.25V1.5Zm6.75.062V4.25c0 .138.112.25.25.25h2.688l-.011-.013-2.914-2.914-.013-.011Z"></path></svg>';
+
+  const titleEl = document.createElement('h2');
+  titleEl.id = 'cf-file-modal-title';
+  titleEl.className = 'cf-file-modal-title';
+  titleEl.setAttribute('data-testid', 'cf-file-preview-title');
+  titleRow.appendChild(titleEl);
+
+  const metaEl = document.createElement('div');
+  metaEl.className = 'cf-file-modal-meta';
+  metaEl.setAttribute('data-testid', 'cf-file-preview-meta');
+
+  titleGroup.appendChild(titleRow);
+  titleGroup.appendChild(metaEl);
+
+  const actions = document.createElement('div');
+  actions.className = 'cf-file-modal-actions';
+
+  const copyBtn = document.createElement('button');
+  copyBtn.type = 'button';
+  copyBtn.className = 'cf-file-modal-btn';
+  copyBtn.setAttribute('data-cf-modal-copy', 'true');
+  copyBtn.setAttribute('data-testid', 'cf-file-preview-copy');
+  copyBtn.textContent = 'Copy';
+  copyBtn.addEventListener('click', async () => {
+    const preview = filePreviewCtrl.preview;
+    if (!preview) return;
+    const text = preview.rawLines.join('\n');
+    try {
+      await navigator.clipboard.writeText(text);
+      copyBtn.textContent = 'Copied';
+    } catch {
+      copyBtn.textContent = 'Copy failed';
+    }
+    if (filePreviewCtrl.copyTimerId !== null) {
+      window.clearTimeout(filePreviewCtrl.copyTimerId);
+    }
+    filePreviewCtrl.copyTimerId = window.setTimeout(() => {
+      if (filePreviewCtrl.copyBtn) filePreviewCtrl.copyBtn.textContent = 'Copy';
+      filePreviewCtrl.copyTimerId = null;
+    }, 1800);
+  });
+
+  const openOriginalLink = document.createElement('a');
+  openOriginalLink.className = 'cf-file-modal-btn';
+  openOriginalLink.setAttribute('data-testid', 'cf-file-preview-open-original');
+  openOriginalLink.textContent = 'Open on GitHub ↗';
+
+  const closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.className = 'cf-file-modal-btn cf-file-modal-btn-close';
+  closeBtn.setAttribute('data-testid', 'cf-file-preview-close');
+  closeBtn.setAttribute('aria-label', 'Close file preview');
+  closeBtn.title = 'Close (Esc)';
+  closeBtn.textContent = '×';
+  closeBtn.addEventListener('click', closeFilePreviewModal);
+
+  actions.appendChild(copyBtn);
+  actions.appendChild(openOriginalLink);
+  actions.appendChild(closeBtn);
+
+  header.appendChild(titleGroup);
+  header.appendChild(actions);
+
+  const body = document.createElement('div');
+  body.className = 'cf-file-modal-body';
+
+  // Loading skeleton state
+  const loadingBox = document.createElement('div');
+  loadingBox.className = 'cf-file-modal-loading';
+  loadingBox.setAttribute('data-testid', 'cf-file-preview-loading');
+  const loadingText = document.createElement('div');
+  loadingText.className = 'cf-file-modal-loading-text';
+  loadingBox.appendChild(loadingText);
+  const widths = [42, 68, 55, 78, 36, 64, 72, 48, 60, 30];
+  for (const w of widths) {
+    const skel = document.createElement('div');
+    skel.className = 'cf-file-modal-skeleton-line';
+    skel.style.width = `${w}%`;
+    loadingBox.appendChild(skel);
+  }
+
+  // Notice state (too_large / binary / error)
+  const noticeBox = document.createElement('div');
+  noticeBox.className = 'cf-file-modal-notice';
+  noticeBox.setAttribute('data-testid', 'cf-file-preview-notice');
+  const noticeTitle = document.createElement('h3');
+  noticeTitle.className = 'cf-file-modal-notice-title';
+  const noticeDesc = document.createElement('p');
+  noticeDesc.className = 'cf-file-modal-notice-desc';
+  const noticeMeta = document.createElement('div');
+  noticeMeta.className = 'cf-file-modal-notice-meta';
+  const noticeActions = document.createElement('div');
+  noticeActions.className = 'cf-file-modal-notice-actions';
+
+  const noticeOriginalLink = document.createElement('a');
+  noticeOriginalLink.className = 'cf-file-modal-btn cf-file-modal-btn-primary';
+  noticeOriginalLink.setAttribute('data-testid', 'cf-file-preview-notice-original');
+  noticeOriginalLink.textContent = 'Open original view on GitHub ↗';
+
+  const noticeRetryBtn = document.createElement('button');
+  noticeRetryBtn.type = 'button';
+  noticeRetryBtn.className = 'cf-file-modal-btn';
+  noticeRetryBtn.setAttribute('data-cf-modal-retry', 'true');
+  noticeRetryBtn.setAttribute('data-testid', 'cf-file-preview-retry');
+  noticeRetryBtn.textContent = 'Retry';
+  noticeRetryBtn.addEventListener('click', () => {
+    if (filePreviewCtrl.target) {
+      void openFilePreviewModal(filePreviewCtrl.target, filePreviewCtrl.triggerEl);
+    }
+  });
+
+  noticeActions.appendChild(noticeOriginalLink);
+  noticeActions.appendChild(noticeRetryBtn);
+  noticeBox.appendChild(noticeTitle);
+  noticeBox.appendChild(noticeDesc);
+  noticeBox.appendChild(noticeMeta);
+  noticeBox.appendChild(noticeActions);
+
+  // Virtualized code viewport
+  const viewport = document.createElement('div');
+  viewport.className = 'cf-file-modal-viewport';
+  viewport.setAttribute('role', 'region');
+  viewport.setAttribute('aria-label', 'File contents');
+  viewport.setAttribute('tabindex', '0');
+  viewport.setAttribute('data-testid', 'cf-file-preview-viewport');
+
+  const spacer = document.createElement('div');
+  spacer.className = 'cf-file-modal-spacer';
+  const slice = document.createElement('div');
+  slice.className = 'cf-file-modal-slice';
+  slice.setAttribute('data-testid', 'cf-file-preview-slice');
+  spacer.appendChild(slice);
+  viewport.appendChild(spacer);
+
+  viewport.addEventListener(
+    'scroll',
+    () => {
+      if (filePreviewCtrl.scrollRafId !== null) return;
+      filePreviewCtrl.scrollRafId = requestAnimationFrame(() => {
+        filePreviewCtrl.scrollRafId = null;
+        renderVirtualFileSlice(false);
+      });
+    },
+    { passive: true }
+  );
+
+  body.appendChild(loadingBox);
+  body.appendChild(noticeBox);
+  body.appendChild(viewport);
+
+  dialog.appendChild(header);
+  dialog.appendChild(body);
+  backdrop.appendChild(dialog);
+  document.body.appendChild(backdrop);
+
+  filePreviewCtrl.backdropEl = backdrop;
+  filePreviewCtrl.titleEl = titleEl;
+  filePreviewCtrl.metaEl = metaEl;
+  filePreviewCtrl.copyBtn = copyBtn;
+  filePreviewCtrl.openOriginalLink = openOriginalLink;
+  filePreviewCtrl.closeBtn = closeBtn;
+  filePreviewCtrl.loadingTextEl = loadingText;
+  filePreviewCtrl.noticeTitleEl = noticeTitle;
+  filePreviewCtrl.noticeDescEl = noticeDesc;
+  filePreviewCtrl.noticeMetaEl = noticeMeta;
+  filePreviewCtrl.noticeOriginalLink = noticeOriginalLink;
+  filePreviewCtrl.noticeRetryBtn = noticeRetryBtn;
+  filePreviewCtrl.viewportEl = viewport;
+  filePreviewCtrl.spacerEl = spacer;
+  filePreviewCtrl.sliceEl = slice;
+}
+
+function applyFilePreviewOutcome(item: TreeEntry, outcome: CachedPreviewOutcome): void {
+  const backdrop = filePreviewCtrl.backdropEl;
+  if (!backdrop) return;
+
+  if (outcome.kind === 'ready') {
+    const preview = outcome.preview;
+    filePreviewCtrl.preview = preview;
+    filePreviewCtrl.renderedStart = -1;
+    filePreviewCtrl.renderedEnd = -1;
+
+    backdrop.setAttribute('data-cf-preview-mode', preview.mode);
+    const metaParts: string[] = [];
+    if (preview.mode === 'highlighted' && preview.language) {
+      metaParts.push(preview.language);
+    } else if (preview.mode === 'plaintext') {
+      metaParts.push(preview.language && preview.language !== 'Text' ? `${preview.language} (Plaintext)` : 'Plaintext');
+    }
+    metaParts.push(`${preview.lineCount.toLocaleString()} ${preview.lineCount === 1 ? 'line' : 'lines'}`);
+    if (preview.formattedSize) metaParts.push(preview.formattedSize);
+    metaParts.push(preview.mode === 'highlighted' ? 'GitHub syntax' : 'Striped plaintext');
+
+    if (filePreviewCtrl.metaEl) {
+      filePreviewCtrl.metaEl.textContent = metaParts.join(' · ');
+    }
+    if (filePreviewCtrl.copyBtn) {
+      filePreviewCtrl.copyBtn.textContent = 'Copy';
+    }
+    if (filePreviewCtrl.viewportEl && filePreviewCtrl.spacerEl) {
+      const digits = Math.max(2, String(Math.max(1, preview.lineCount)).length);
+      const gutterWidth = Math.max(46, digits * 8 + 24);
+      filePreviewCtrl.viewportEl.style.setProperty('--cf-file-gutter-w', `${gutterWidth}px`);
+      filePreviewCtrl.viewportEl.style.setProperty('--cf-file-tab-size', String(preview.tabSize));
+      const totalRows = Math.max(1, preview.rawLines.length);
+      filePreviewCtrl.spacerEl.style.height = `${totalRows * CF_CODE_ROW_HEIGHT}px`;
+      filePreviewCtrl.viewportEl.scrollTop = 0;
+      filePreviewCtrl.viewportEl.scrollLeft = 0;
+    }
+
+    setFilePreviewModalState('ready');
+    renderVirtualFileSlice(true);
+    requestAnimationFrame(() => renderVirtualFileSlice(false));
+    if (filePreviewCtrl.viewportEl) {
+      filePreviewCtrl.viewportEl.focus();
+    }
+    return;
+  }
+
+  filePreviewCtrl.preview = null;
+  backdrop.setAttribute('data-cf-preview-mode', 'plaintext');
+
+  if (outcome.kind === 'too_large') {
+    if (filePreviewCtrl.metaEl) {
+      filePreviewCtrl.metaEl.textContent = `${formatPreviewBytes(outcome.byteSize)} · Exceeds ${formatPreviewBytes(CF_MAX_PREVIEW_BYTES)} modal limit`;
+    }
+    if (filePreviewCtrl.noticeTitleEl) {
+      filePreviewCtrl.noticeTitleEl.textContent = 'File too large for quick preview';
+    }
+    if (filePreviewCtrl.noticeDescEl) {
+      filePreviewCtrl.noticeDescEl.textContent = outcome.reason;
+    }
+    if (filePreviewCtrl.noticeMetaEl) {
+      const parts = [
+        outcome.byteSize !== null ? `Size: ${formatPreviewBytes(outcome.byteSize)}` : null,
+        outcome.lineCount > 0 ? `${outcome.lineCount.toLocaleString()} lines` : null,
+        `Quick-preview limit: ${formatPreviewBytes(CF_MAX_PREVIEW_BYTES)} / ${CF_MAX_PREVIEW_LINES.toLocaleString()} lines`,
+      ].filter(Boolean);
+      filePreviewCtrl.noticeMetaEl.textContent = parts.join(' · ');
+    }
+    setFilePreviewModalState('too_large');
+    filePreviewCtrl.noticeOriginalLink?.focus();
+    return;
+  }
+
+  // Binary / image file
+  if (filePreviewCtrl.metaEl) {
+    filePreviewCtrl.metaEl.textContent = `${outcome.isImage ? 'Image' : 'Binary'} · ${formatPreviewBytes(outcome.byteSize)}`;
+  }
+  if (filePreviewCtrl.noticeTitleEl) {
+    filePreviewCtrl.noticeTitleEl.textContent = outcome.isImage
+      ? 'Image file preview'
+      : 'Binary file cannot be previewed as text';
+  }
+  if (filePreviewCtrl.noticeDescEl) {
+    filePreviewCtrl.noticeDescEl.textContent = outcome.reason;
+  }
+  if (filePreviewCtrl.noticeMetaEl) {
+    filePreviewCtrl.noticeMetaEl.textContent = `${item.path}${outcome.byteSize !== null ? ` · ${formatPreviewBytes(outcome.byteSize)}` : ''}`;
+  }
+  setFilePreviewModalState('binary');
+  filePreviewCtrl.noticeOriginalLink?.focus();
+}
+
+async function readResponseWithByteCap(
+  res: Response,
+  maxBytes: number
+): Promise<{ ok: true; text: string } | { ok: false; tooLarge: true }> {
+  const headerLen = Number(res.headers.get('content-length') || '0');
+  if (headerLen > maxBytes) {
+    try {
+      await res.body?.cancel();
+    } catch {
+      // Ignore
+    }
+    return { ok: false, tooLarge: true };
+  }
+
+  if (res.body && typeof res.body.getReader === 'function') {
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let total = 0;
+    const chunks: string[] = [];
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        try {
+          await reader.cancel();
+        } catch {
+          // Ignore
+        }
+        return { ok: false, tooLarge: true };
+      }
+      chunks.push(decoder.decode(value, { stream: true }));
+    }
+    chunks.push(decoder.decode());
+    return { ok: true, text: chunks.join('') };
+  }
+
+  const text = await res.text();
+  if (text.length > maxBytes) {
+    return { ok: false, tooLarge: true };
+  }
+  return { ok: true, text };
+}
+
+async function openFilePreviewModal(
+  item: TreeEntry,
+  triggerEl: HTMLElement | null = null
+): Promise<void> {
+  ensureFilePreviewModalMounted();
+  if (!filePreviewCtrl.backdropEl) {
+    window.location.href = item.url;
+    return;
+  }
+
+  if (filePreviewCtrl.abortController) {
+    filePreviewCtrl.abortController.abort();
+    filePreviewCtrl.abortController = null;
+  }
+
+  filePreviewCtrl.requestId += 1;
+  const reqId = filePreviewCtrl.requestId;
+  filePreviewCtrl.target = item;
+  filePreviewCtrl.triggerEl = triggerEl;
+
+  if (filePreviewCtrl.titleEl) {
+    filePreviewCtrl.titleEl.textContent = item.path || item.name;
+    filePreviewCtrl.titleEl.title = item.path || item.name;
+  }
+  if (filePreviewCtrl.openOriginalLink) {
+    filePreviewCtrl.openOriginalLink.href = item.url;
+  }
+  if (filePreviewCtrl.noticeOriginalLink) {
+    filePreviewCtrl.noticeOriginalLink.href = item.url;
+  }
+
+  const cached = filePreviewCache.get(item.url);
+  if (cached) {
+    applyFilePreviewOutcome(item, cached);
+    return;
+  }
+
+  if (filePreviewCtrl.metaEl) {
+    filePreviewCtrl.metaEl.textContent = 'Loading preview…';
+  }
+  if (filePreviewCtrl.loadingTextEl) {
+    filePreviewCtrl.loadingTextEl.textContent = `Loading ${item.name}…`;
+  }
+  setFilePreviewModalState('loading');
+
+  const controller = new AbortController();
+  filePreviewCtrl.abortController = controller;
+
+  try {
+    const res = await fetch(item.url, {
+      credentials: 'same-origin',
+      signal: controller.signal,
+    });
+    if (reqId !== filePreviewCtrl.requestId) return;
+
+    if (res.status === 413) {
+      const outcome: CachedPreviewOutcome = {
+        kind: 'too_large',
+        reason: `This file exceeds the ${formatPreviewBytes(CF_MAX_PREVIEW_BYTES)} quick-preview limit. Open it directly on GitHub for the full view.`,
+        byteSize: null,
+        lineCount: 0,
+      };
+      cachePreviewOutcome(item.url, outcome);
+      applyFilePreviewOutcome(item, outcome);
+      return;
+    }
+
+    if (!res.ok) {
+      throw new Error(`GitHub returned HTTP ${res.status}`);
+    }
+
+    const readResult = await readResponseWithByteCap(res, CF_MAX_ENVELOPE_BYTES);
+    if (reqId !== filePreviewCtrl.requestId) return;
+
+    if (!readResult.ok) {
+      const outcome: CachedPreviewOutcome = {
+        kind: 'too_large',
+        reason: `This file response exceeded the ${formatPreviewBytes(CF_MAX_PREVIEW_BYTES)} quick-preview safety threshold.`,
+        byteSize: null,
+        lineCount: 0,
+      };
+      cachePreviewOutcome(item.url, outcome);
+      applyFilePreviewOutcome(item, outcome);
+      return;
+    }
+
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+    const rawBody = readResult.text;
+    let parsed: ParsedModalBlob | null = null;
+
+    if (contentType.includes('application/json')) {
+      try {
+        parsed = parseGitHubEmbeddedBlob(JSON.parse(rawBody), item.name);
+      } catch {
+        parsed = null;
+      }
+    } else if (
+      contentType.includes('text/html') ||
+      rawBody.includes('react-app.embeddedData') ||
+      rawBody.trimStart().startsWith('<')
+    ) {
+      const embedded = extractEmbeddedBlobJsonFast(rawBody);
+      if (embedded) {
+        parsed = parseGitHubEmbeddedBlob(embedded, item.name);
+      }
+    }
+
+    if (!parsed && !contentType.includes('text/html') && !rawBody.trimStart().startsWith('<')) {
+      const normalized = rawBody.replace(/\r\n?/g, '\n');
+      const rawLines = normalized.length === 0 ? [] : normalized.split('\n');
+      const byteSize = estimatePreviewLinesBytes(rawLines);
+      parsed = {
+        filename: item.name,
+        language: null,
+        byteSize,
+        formattedSize: formatPreviewBytes(byteSize),
+        lineCount: rawLines.length,
+        tabSize: 4,
+        rawBlobUrl: null,
+        rawLines,
+        stylingDirectives: null,
+        colorizedLines: null,
+        mode: 'plaintext',
+        isLarge: false,
+        isTruncated: false,
+        isBinary: hasBinaryCharacters(rawLines),
+        isImage: false,
+      };
+    }
+
+    if (!parsed) {
+      throw new Error('Could not parse file contents from GitHub response.');
+    }
+
+    let outcome: CachedPreviewOutcome;
+    if (parsed.isImage || parsed.isBinary || hasBinaryCharacters(parsed.rawLines)) {
+      outcome = {
+        kind: 'binary',
+        reason: parsed.isImage
+          ? 'Image files are best viewed directly in GitHub’s native media viewer.'
+          : 'Binary or non-text files cannot be previewed as source text.',
+        byteSize: parsed.byteSize,
+        isImage: parsed.isImage,
+      };
+    } else if (
+      parsed.isLarge ||
+      parsed.isTruncated ||
+      (parsed.byteSize !== null && parsed.byteSize > CF_MAX_PREVIEW_BYTES) ||
+      parsed.lineCount > CF_MAX_PREVIEW_LINES
+    ) {
+      outcome = {
+        kind: 'too_large',
+        reason: `This file (${formatPreviewBytes(parsed.byteSize)}) exceeds the ${formatPreviewBytes(CF_MAX_PREVIEW_BYTES)} / ${CF_MAX_PREVIEW_LINES.toLocaleString()}-line quick-preview limit.`,
+        byteSize: parsed.byteSize,
+        lineCount: parsed.lineCount,
+      };
+    } else {
+      outcome = { kind: 'ready', preview: parsed };
+    }
+
+    cachePreviewOutcome(item.url, outcome);
+    applyFilePreviewOutcome(item, outcome);
+  } catch (err) {
+    if (reqId !== filePreviewCtrl.requestId) return;
+    if (err instanceof DOMException && err.name === 'AbortError') return;
+    const msg = err instanceof Error ? err.message : 'Unable to load file preview.';
+    if (filePreviewCtrl.metaEl) {
+      filePreviewCtrl.metaEl.textContent = 'Preview unavailable';
+    }
+    if (filePreviewCtrl.noticeTitleEl) {
+      filePreviewCtrl.noticeTitleEl.textContent = 'Could not load file preview';
+    }
+    if (filePreviewCtrl.noticeDescEl) {
+      filePreviewCtrl.noticeDescEl.textContent = msg;
+    }
+    if (filePreviewCtrl.noticeMetaEl) {
+      filePreviewCtrl.noticeMetaEl.textContent = item.path;
+    }
+    setFilePreviewModalState('error');
+  } finally {
+    if (filePreviewCtrl.abortController === controller) {
+      filePreviewCtrl.abortController = null;
+    }
+  }
+}
+
 /**
- * Creates a three-column file browser. Double-click a file to open it on GitHub.
+ * Creates a three-column file browser. Double-click a file to preview it in a modal.
  */
 function createMillerColumnsElement(
   repoCtx: RepoContext,
@@ -1822,7 +3000,7 @@ function createMillerColumnsElement(
         const isSelected = selectedInThisCol === item.path;
         btn.setAttribute('aria-selected', String(isSelected));
         if (item.type === 'file') {
-          btn.title = 'Double-click to view file in GitHub UI';
+          btn.title = 'Double-click to preview file contents';
         }
 
         const left = document.createElement('span');
@@ -1835,9 +3013,13 @@ function createMillerColumnsElement(
         btn.appendChild(left);
         btn.appendChild(right);
 
-        // Single-clicking a folder drills down; single-clicking a file does nothing
+        // Single-clicking a folder drills down; single-clicking a file selects it in-place without rebuilding DOM
         btn.addEventListener('click', async () => {
           if (item.type !== 'dir') {
+            col.querySelectorAll('.cf-miller-item[aria-selected="true"]').forEach((el) => {
+              el.setAttribute('aria-selected', 'false');
+            });
+            btn.setAttribute('aria-selected', 'true');
             return;
           }
           selectedDirs = selectedDirs.slice(0, depthIndex).concat(item);
@@ -1851,9 +3033,14 @@ function createMillerColumnsElement(
           renderColumns();
         });
 
-        // Double-clicking opens the file blob or directory in the GitHub UI
-        btn.addEventListener('dblclick', () => {
-          window.location.href = item.url;
+        // Double-clicking a file opens the performant modal preview; double-clicking a folder navigates to it
+        btn.addEventListener('dblclick', (e) => {
+          e.preventDefault();
+          if (item.type === 'file') {
+            void openFilePreviewModal(item, btn);
+          } else {
+            window.location.href = item.url;
+          }
         });
 
         col.appendChild(btn);
@@ -2935,12 +4122,17 @@ function initExtension(): void {
     alignLanguagesWithFileBrowser(currentSettings);
     updateStickySidebarEligibility();
     syncFloatingComposerGeometry();
+    renderVirtualFileSlice(false);
   });
-  window.addEventListener('popstate', runDomPass);
-  document.addEventListener('turbo:load', runDomPass);
-  document.addEventListener('turbo:render', runDomPass);
-  document.addEventListener('soft-nav:end', runDomPass);
-  document.addEventListener('pjax:end', runDomPass);
+  const handleNavigationPass = () => {
+    closeFilePreviewModal();
+    runDomPass();
+  };
+  window.addEventListener('popstate', handleNavigationPass);
+  document.addEventListener('turbo:load', handleNavigationPass);
+  document.addEventListener('turbo:render', handleNavigationPass);
+  document.addEventListener('soft-nav:end', handleNavigationPass);
+  document.addEventListener('pjax:end', handleNavigationPass);
 
   let rafPending = false;
   const observer = new MutationObserver(() => {

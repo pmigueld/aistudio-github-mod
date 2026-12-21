@@ -719,6 +719,18 @@ test('generated content.js executes cleanly at document_start without throwing r
   const stylesCss = String(entries.find((e) => e.filename === 'styles.css')?.content ?? '');
   assert.ok(stylesCss.includes('.cf-jump-files-btn'), 'generated styles.css must style the Jump-to-Files button');
   assert.ok(contentJs.includes('enhanceJumpToFilesButton'), 'generated content.js must include enhanceJumpToFilesButton');
+  assert.ok(
+    stylesCss.includes('.cf-file-modal-backdrop') &&
+      stylesCss.includes('.cf-file-modal-viewport') &&
+      stylesCss.includes('data-row-parity="even"'),
+    'generated styles.css must include virtualized file preview modal and striped plaintext rules'
+  );
+  assert.ok(
+    contentJs.includes('openFilePreviewModal') &&
+      contentJs.includes('renderVirtualFileSlice') &&
+      contentJs.includes('CF_MAX_PREVIEW_BYTES'),
+    'generated content.js must include virtualized file preview modal controller and size cap'
+  );
 });
 
 

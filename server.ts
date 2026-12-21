@@ -16,6 +16,10 @@ import type {
   LatestReleaseMeta,
   ParsedGitHubPreviewTarget,
 } from './src/utils/githubFrameProxy.ts';
+import {
+  MAX_NETWORK_ENVELOPE_BYTES,
+  extractEmbeddedJsonFromHtml,
+} from './src/utils/filePreviewLogic.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -219,7 +223,7 @@ async function startServer() {
     }
   });
 
-  // Route 2: Strictly allowlisted subresource proxy for in-iframe Miller Columns & Changelog preview
+  // Route 2: Strictly allowlisted subresource proxy for in-iframe Miller Columns, File Preview Modal & Changelog preview
   app.get('/api/github-proxy', async (req, res) => {
     const rawPath = typeof req.query.path === 'string' ? req.query.path : '';
     const validPath = validateGitHubSubresourcePath(rawPath);
@@ -228,12 +232,14 @@ async function startServer() {
       return;
     }
 
-    const wantsJson = String(req.headers.accept || '').includes('application/json');
+    const isBlobPath = /^\/[^/]+\/[^/]+\/blob\//.test(validPath);
+    const wantsJson =
+      !isBlobPath && String(req.headers.accept || '').includes('application/json');
     try {
       const upstream = await fetchGitHubStrict(
         validPath,
         wantsJson ? 'application/json' : GITHUB_FETCH_HEADERS.Accept,
-        8000
+        10000
       );
 
       if (!upstream.ok) {
@@ -241,8 +247,44 @@ async function startServer() {
         return;
       }
 
+      const contentLength = Number(upstream.headers.get('content-length') || '0');
+      if (contentLength > MAX_NETWORK_ENVELOPE_BYTES) {
+        await upstream.body?.cancel().catch(() => {});
+        res.status(413).json({
+          error: 'File exceeds the quick-preview size limit. Open the original view on GitHub.',
+          tooLarge: true,
+        });
+        return;
+      }
+
+      // Stream-read with hard byte cap so oversized files never exhaust server memory
+      let body = '';
+      if (upstream.body) {
+        const reader = upstream.body.getReader();
+        const decoder = new TextDecoder('utf-8');
+        let totalBytes = 0;
+        const chunks: string[] = [];
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          totalBytes += value.byteLength;
+          if (totalBytes > MAX_NETWORK_ENVELOPE_BYTES) {
+            await reader.cancel().catch(() => {});
+            res.status(413).json({
+              error: 'File exceeds the quick-preview size limit. Open the original view on GitHub.',
+              tooLarge: true,
+            });
+            return;
+          }
+          chunks.push(decoder.decode(value, { stream: true }));
+        }
+        chunks.push(decoder.decode());
+        body = chunks.join('');
+      } else {
+        body = await upstream.text();
+      }
+
       const contentType = upstream.headers.get('content-type') || '';
-      const body = await upstream.text();
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Referrer-Policy', 'no-referrer');
 
@@ -250,6 +292,17 @@ async function startServer() {
         res.setHeader('Content-Type', 'application/json; charset=utf-8');
         res.status(200).send(body);
         return;
+      }
+
+      // For /blob/ previews, extract only the passive react-app.embeddedData JSON when present
+      // to keep payload small and avoid shipping 300KB+ of redundant GitHub page chrome to the iframe.
+      if (isBlobPath) {
+        const embedded = extractEmbeddedJsonFromHtml(body);
+        if (embedded) {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8');
+          res.status(200).send(JSON.stringify(embedded));
+          return;
+        }
       }
 
       // Sanitize HTML responses (used by inline Changelog preview and Miller table fallback)

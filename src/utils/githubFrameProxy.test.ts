@@ -99,10 +99,14 @@ test('hydrateIssueComposerForPreviewHtml injects comment composer only when abse
   assert.equal(hydrateIssueComposerForPreviewHtml(alreadySignedIn, 'owner', 'repo', 42), alreadySignedIn);
 });
 
-test('validateGitHubSubresourcePath strictly allowlists tree and release tag paths only', () => {
+test('validateGitHubSubresourcePath strictly allowlists tree, blob, and release tag paths only', () => {
   assert.equal(
     validateGitHubSubresourcePath('/owner/repo/tree/main/packages/core'),
     '/owner/repo/tree/main/packages/core'
+  );
+  assert.equal(
+    validateGitHubSubresourcePath('/owner/repo/blob/main/src/utils/extensionLogic.ts'),
+    '/owner/repo/blob/main/src/utils/extensionLogic.ts'
   );
   assert.equal(
     validateGitHubSubresourcePath('/owner/repo/releases/tag/%40scope/package%405.0.50'),
@@ -113,6 +117,7 @@ test('validateGitHubSubresourcePath strictly allowlists tree and release tag pat
     'https://github.com/owner/repo/tree/main',
     '//evil.com/owner/repo/tree/main',
     '/owner/repo/tree/main/../../etc/passwd',
+    '/owner/repo/blob/main/../../etc/passwd',
     '/owner/repo/settings',
     '/owner/repo/releases/tag/v1?foo=bar',
     '/owner/repo/tree/main#hash',

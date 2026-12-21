@@ -918,4 +918,356 @@ html[data-cf-floating-comment="false"] .cf-floating-composer-fab {
   display: none !important;
 }
 
+/* 10. Performant Virtualized File Preview Modal (Double-click file in Miller Columns) */
+.cf-file-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(1, 4, 9, 0.62);
+  backdrop-filter: blur(2px);
+  box-sizing: border-box;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;
+}
+
+.cf-file-modal-backdrop[data-cf-preview-state="closed"] {
+  display: none !important;
+}
+
+.cf-file-modal-dialog {
+  width: min(1060px, calc(100vw - 40px));
+  height: min(84vh, 780px);
+  max-height: calc(100vh - 40px);
+  display: flex;
+  flex-direction: column;
+  border-radius: 10px;
+  border: 1px solid var(--borderColor-default, #30363d);
+  background: var(--bgColor-default, #0d1117);
+  color: var(--fgColor-default, #e6edf3);
+  box-shadow: var(--shadow-floating-large, 0 24px 64px rgba(1, 4, 9, 0.55));
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.cf-file-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--borderColor-default, #30363d);
+  background: var(--bgColor-muted, #161b22);
+  flex-shrink: 0;
+  box-sizing: border-box;
+}
+
+.cf-file-modal-title-group {
+  min-width: 0;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cf-file-modal-title-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.cf-file-modal-title-row svg {
+  flex-shrink: 0;
+  color: var(--fgColor-muted, #8b949e);
+}
+
+.cf-file-modal-title {
+  margin: 0;
+  font-family: ui-monospace, SFMono-Regular, SF Mono, Menlo, Consolas, "Liberation Mono", monospace;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--fgColor-default, #e6edf3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cf-file-modal-meta {
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--fgColor-muted, #8b949e);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cf-file-modal-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.cf-file-modal-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--borderColor-default, #30363d);
+  background: var(--button-default-bgColor-rest, var(--bgColor-default, #21262d));
+  color: var(--fgColor-default, #e6edf3) !important;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  text-decoration: none !important;
+  cursor: pointer;
+  box-sizing: border-box;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.cf-file-modal-btn:hover {
+  background: var(--button-default-bgColor-hover, rgba(110, 118, 129, 0.2));
+  border-color: var(--borderColor-accent-emphasis, #58a6ff);
+  color: var(--fgColor-accent, #58a6ff) !important;
+  text-decoration: none !important;
+}
+
+.cf-file-modal-btn:focus-visible {
+  outline: 2px solid var(--focus-outlineColor, #1f6feb);
+  outline-offset: 1px;
+}
+
+.cf-file-modal-btn-primary {
+  background: var(--button-primary-bgColor-rest, #238636) !important;
+  border-color: var(--button-primary-borderColor-rest, rgba(240, 246, 252, 0.12)) !important;
+  color: #ffffff !important;
+}
+
+.cf-file-modal-btn-primary:hover {
+  background: var(--button-primary-bgColor-hover, #2ea043) !important;
+  border-color: var(--button-primary-borderColor-hover, rgba(240, 246, 252, 0.2)) !important;
+  color: #ffffff !important;
+}
+
+.cf-file-modal-btn-close {
+  width: 28px;
+  padding: 0;
+  font-size: 16px;
+  font-weight: 500;
+}
+
+.cf-file-modal-backdrop:not([data-cf-preview-state="ready"]) [data-cf-modal-copy="true"] {
+  display: none !important;
+}
+
+.cf-file-modal-body {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--bgColor-default, #0d1117);
+}
+
+.cf-file-modal-loading,
+.cf-file-modal-notice,
+.cf-file-modal-viewport {
+  display: none;
+}
+
+.cf-file-modal-backdrop[data-cf-preview-state="loading"] .cf-file-modal-loading {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px 20px;
+  flex: 1 1 auto;
+  overflow: hidden;
+}
+
+.cf-file-modal-skeleton-line {
+  height: 14px;
+  border-radius: 4px;
+  background: var(--bgColor-muted, rgba(110, 118, 129, 0.16));
+  opacity: 0.75;
+}
+
+.cf-file-modal-loading-text {
+  font-size: 12px;
+  color: var(--fgColor-muted, #8b949e);
+  margin-bottom: 6px;
+}
+
+.cf-file-modal-backdrop[data-cf-preview-state="too_large"] .cf-file-modal-notice,
+.cf-file-modal-backdrop[data-cf-preview-state="binary"] .cf-file-modal-notice,
+.cf-file-modal-backdrop[data-cf-preview-state="error"] .cf-file-modal-notice {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 10px;
+  padding: 32px 24px;
+  flex: 1 1 auto;
+}
+
+.cf-file-modal-notice-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--fgColor-default, #e6edf3);
+}
+
+.cf-file-modal-notice-desc {
+  margin: 0;
+  max-width: 480px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--fgColor-muted, #8b949e);
+}
+
+.cf-file-modal-notice-meta {
+  font-family: ui-monospace, SFMono-Regular, SF Mono, Menlo, Consolas, monospace;
+  font-size: 12px;
+  color: var(--fgColor-muted, #8b949e);
+  font-variant-numeric: tabular-nums;
+}
+
+.cf-file-modal-notice-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.cf-file-modal-backdrop:not([data-cf-preview-state="error"]) [data-cf-modal-retry="true"] {
+  display: none !important;
+}
+
+.cf-file-modal-backdrop[data-cf-preview-state="ready"] .cf-file-modal-viewport {
+  display: block;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  position: relative;
+  font-family: ui-monospace, SFMono-Regular, SF Mono, Menlo, Consolas, "Liberation Mono", monospace;
+  font-size: 12px;
+  line-height: 20px;
+  tab-size: var(--cf-file-tab-size, 4);
+  contain: layout style paint;
+  background: var(--bgColor-default, #0d1117);
+}
+
+.cf-file-modal-viewport:focus {
+  outline: none;
+}
+
+.cf-file-modal-spacer {
+  position: relative;
+  min-width: 100%;
+  width: max-content;
+}
+
+.cf-file-modal-slice {
+  position: absolute;
+  top: 0;
+  left: 0;
+  min-width: 100%;
+  width: max-content;
+  will-change: transform;
+}
+
+.cf-file-line {
+  display: flex;
+  align-items: stretch;
+  height: 20px;
+  line-height: 20px;
+  min-width: 100%;
+  width: max-content;
+  box-sizing: border-box;
+  background: var(--bgColor-default, #0d1117);
+}
+
+.cf-file-ln {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  flex: 0 0 auto;
+  width: var(--cf-file-gutter-w, 54px);
+  padding: 0 12px 0 8px;
+  text-align: right;
+  color: var(--fgColor-muted, #6e7681);
+  background: var(--bgColor-default, #0d1117);
+  border-right: 1px solid var(--borderColor-muted, rgba(110, 118, 129, 0.2));
+  user-select: none;
+  font-variant-numeric: tabular-nums;
+  box-sizing: border-box;
+}
+
+.cf-file-code {
+  flex: 1 0 auto;
+  padding: 0 20px 0 12px;
+  white-space: pre;
+  color: var(--fgColor-default, #e6edf3);
+}
+
+.cf-file-line:hover,
+.cf-file-line:hover .cf-file-ln {
+  background: var(--bgColor-neutral-muted, rgba(110, 118, 129, 0.14)) !important;
+}
+
+.cf-file-line:hover .cf-file-ln {
+  color: var(--fgColor-default, #e6edf3);
+}
+
+/* Plaintext fallback: explicit table-like alternating row striping driven by 1-based line parity */
+.cf-file-modal-backdrop[data-cf-preview-mode="plaintext"] .cf-file-line {
+  border-bottom: 1px solid var(--borderColor-muted, rgba(110, 118, 129, 0.12));
+}
+
+.cf-file-modal-backdrop[data-cf-preview-mode="plaintext"] .cf-file-line[data-row-parity="odd"],
+.cf-file-modal-backdrop[data-cf-preview-mode="plaintext"] .cf-file-line[data-row-parity="odd"] .cf-file-ln {
+  background: var(--bgColor-default, #0d1117);
+}
+
+.cf-file-modal-backdrop[data-cf-preview-mode="plaintext"] .cf-file-line[data-row-parity="even"],
+.cf-file-modal-backdrop[data-cf-preview-mode="plaintext"] .cf-file-line[data-row-parity="even"] .cf-file-ln {
+  background: var(--bgColor-muted, rgba(110, 118, 129, 0.1));
+}
+
+/* Fallback GitHub PrettyLights token mappings (respects native GitHub Dark/Light CSS vars) */
+.cf-file-modal-viewport .pl-c { color: var(--color-prettylights-syntax-comment, #8b949e); }
+.cf-file-modal-viewport .pl-k { color: var(--color-prettylights-syntax-keyword, #ff7b72); }
+.cf-file-modal-viewport .pl-s,
+.cf-file-modal-viewport .pl-pds,
+.cf-file-modal-viewport .pl-s .pl-pse .pl-s1,
+.cf-file-modal-viewport .pl-sr,
+.cf-file-modal-viewport .pl-sr .pl-cce { color: var(--color-prettylights-syntax-string, #a5d6ff); }
+.cf-file-modal-viewport .pl-en { color: var(--color-prettylights-syntax-entity, #d2a8ff); }
+.cf-file-modal-viewport .pl-ent { color: var(--color-prettylights-syntax-entity-tag, #7ee787); }
+.cf-file-modal-viewport .pl-c1,
+.cf-file-modal-viewport .pl-s .pl-v { color: var(--color-prettylights-syntax-constant, #79c0ff); }
+.cf-file-modal-viewport .pl-s1,
+.cf-file-modal-viewport .pl-smi,
+.cf-file-modal-viewport .pl-kos { color: var(--color-prettylights-syntax-storage-modifier-import, var(--fgColor-default, #e6edf3)); }
+.cf-file-modal-viewport .pl-v,
+.cf-file-modal-viewport .pl-smw { color: var(--color-prettylights-syntax-variable, #ffa657); }
+.cf-file-modal-viewport .pl-mh,
+.cf-file-modal-viewport .pl-mh .pl-en,
+.cf-file-modal-viewport .pl-ms { color: var(--color-prettylights-syntax-markup-heading, #1f6feb); font-weight: 600; }
+.cf-file-modal-viewport .pl-ml { color: var(--color-prettylights-syntax-markup-list, #f2cc60); }
+.cf-file-modal-viewport .pl-mi { color: var(--color-prettylights-syntax-markup-italic, #e6edf3); font-style: italic; }
+.cf-file-modal-viewport .pl-mb { color: var(--color-prettylights-syntax-markup-bold, #e6edf3); font-weight: 600; }
+
+
 

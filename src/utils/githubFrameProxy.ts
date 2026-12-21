@@ -151,7 +151,7 @@ export function parseGitHubPreviewTarget(rawInput: string): ParsedGitHubPreviewT
 
 /**
  * Strictly allowlists subresource paths proxied for in-iframe Miller Columns
- * directory navigation and inline Releases changelog preview.
+ * directory navigation, quick file preview modal, and inline Releases changelog preview.
  */
 export function validateGitHubSubresourcePath(rawPath: string): string | null {
   const trimmed = (rawPath || '').trim();
@@ -161,7 +161,7 @@ export function validateGitHubSubresourcePath(rawPath: string): string | null {
   if (trimmed.includes('?') || trimmed.includes('#')) return null;
 
   const match = trimmed.match(
-    /^\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)\/(tree|releases\/tag)\/(.+)$/
+    /^\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)\/(tree|blob|releases\/tag)\/(.+)$/
   );
   if (!match) return null;
 

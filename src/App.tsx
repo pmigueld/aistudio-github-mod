@@ -387,8 +387,8 @@ export default function App() {
                     Miller Columns File Browser
                   </div>
                   <div className="text-[11px] text-[var(--sol-fg-body)] leading-snug">
-                    Replaces the root file table with a 3-column Miller explorer (double-click to
-                    open files; in tree views, launch from the left sidebar root button).
+                    Replaces the root file table with a 3-column Miller explorer (double-click any
+                    file for a fast modal preview; in tree views, launch from the left sidebar).
                   </div>
                 </div>
                 <input

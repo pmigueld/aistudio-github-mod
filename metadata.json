@@ -2,5 +2,7 @@
   "name": "GitHub UI Mods",
   "description": "High-speed Manifest V3 Chrome Extension and interactive workbench that prioritizes GitHub READMEs above code, converts file browsers into Miller columns, stacks language breakdowns, and ships with an esbuild GitHub Actions CI pipeline.",
   "requestFramePermissions": [],
-  "majorCapabilities": []
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }
