@@ -4,6 +4,10 @@ import { createActor } from 'xstate';
 import {
   MAX_PREVIEW_FILE_BYTES,
   MAX_PREVIEW_LINES,
+  isMarkdownFile,
+  isRootReadmePath,
+  sanitizeMarkdownUrl,
+  sanitizeRenderedMarkdownHtml,
   parseByteSizeLabel,
   formatByteSize,
   evaluateFilePreviewEligibility,
@@ -498,3 +502,253 @@ test('formal state-machine verification: filePreviewMachine enforces explicit st
 
   actor.stop();
 });
+
+test('isMarkdownFile and isRootReadmePath classify Markdown and root README files accurately', () => {
+  assert.equal(isMarkdownFile('README.md', 'Markdown'), true);
+  assert.equal(isMarkdownFile('docs/ARCHITECTURE.md', null), true);
+  assert.equal(isMarkdownFile('CHANGELOG.markdown', null), true);
+  assert.equal(isMarkdownFile('guide.mdx', null), true);
+  assert.equal(isMarkdownFile('README', 'Markdown'), true);
+  assert.equal(isMarkdownFile('server.ts', 'TypeScript'), false);
+  assert.equal(isMarkdownFile('LICENSE', 'Text'), false);
+
+  assert.equal(isRootReadmePath('README.md'), true);
+  assert.equal(isRootReadmePath('readme.markdown'), true);
+  assert.equal(isRootReadmePath('/README.md'), true);
+  assert.equal(isRootReadmePath('docs/README.md'), false);
+  assert.equal(isRootReadmePath('CONTRIBUTING.md'), false);
+});
+
+test('parseGitHubBlobPayload extracts sanitized GitHub richText for Markdown files only', () => {
+  const mdPayload = {
+    payload: {
+      codeViewBlobLayoutRoute: {
+        blob: {
+          displayName: 'CONTRIBUTING.md',
+          language: 'Markdown',
+          viewable: true,
+          large: false,
+          truncated: false,
+          headerInfo: { blobSize: '2.4 KB', lineInfo: { truncatedLoc: '4' } },
+        },
+      },
+      'codeViewBlobLayoutRoute.StyledBlob': {
+        rawLines: ['# Contributing', '', 'Run `bun test`.', ''],
+        colorizedLines: [
+          '<span class=pl-mh><span class=pl-en># Contributing</span></span>',
+          '',
+          'Run <span class=pl-c1>`bun test`</span>.',
+          '',
+        ],
+      },
+      codeViewBlobRoute: {
+        richText:
+          '<article class="markdown-body entry-content container-lg" itemprop="text"><h1>Contributing</h1><p>Run <code>bun test</code>.</p><script>alert(1)</script></article>',
+      },
+    },
+  };
+
+  const parsedMd = parseGitHubBlobPayload(mdPayload, 'CONTRIBUTING.md');
+  assert.ok(parsedMd);
+  assert.equal(parsedMd.isMarkdown, true);
+  assert.equal(parsedMd.renderedSource, 'github_richtext');
+  assert.ok(parsedMd.renderedHtml);
+  assert.ok(parsedMd.renderedHtml!.includes('<article class="markdown-body entry-content container-lg" itemprop="text">'));
+  assert.ok(parsedMd.renderedHtml!.includes('<h1>Contributing</h1>'));
+  assert.equal(parsedMd.renderedHtml!.includes('<script'), false);
+  assert.equal(parsedMd.renderedHtml!.includes('alert(1)'), false);
+
+  // Non-Markdown files never expose renderedHtml even if payload happens to have richText
+  const tsPayload = {
+    payload: {
+      codeViewBlobLayoutRoute: {
+        blob: { displayName: 'server.ts', language: 'TypeScript', viewable: true },
+      },
+      'codeViewBlobLayoutRoute.StyledBlob': {
+        rawLines: ['export const x = 1;'],
+        colorizedLines: ['<span class=pl-k>export</span> const x = 1;'],
+      },
+      codeViewBlobRoute: {
+        richText: '<article class="markdown-body"><p>ignored</p></article>',
+      },
+    },
+  };
+  const parsedTs = parseGitHubBlobPayload(tsPayload, 'server.ts');
+  assert.ok(parsedTs);
+  assert.equal(parsedTs.isMarkdown, false);
+  assert.equal(parsedTs.renderedHtml, null);
+  assert.equal(parsedTs.renderedSource, null);
+});
+
+test('formal security verification: sanitizeMarkdownUrl and sanitizeRenderedMarkdownHtml neutralize XSS vectors while preserving GitHub markdown-body structure', () => {
+  // Dangerous URL schemes MUST be rejected
+  const dangerousUrls = [
+    'javascript:alert(1)',
+    '  JaVaScRiPt:alert(1)',
+    'java\tscript:alert(1)',
+    'java\nscript:alert(1)',
+    'vbscript:msgbox(1)',
+    'data:text/html,<script>alert(1)</script>',
+    'data:image/svg+xml;base64,PHN2ZyBvbmxvYWQ9YWxlcnQoMSk+PC9zdmc+',
+    '//evil.example.com/payload.js',
+    'file:///etc/passwd',
+  ];
+  for (const url of dangerousUrls) {
+    assert.equal(sanitizeMarkdownUrl(url, 'href'), null, `href must reject "${url}"`);
+    assert.equal(sanitizeMarkdownUrl(url, 'src'), null, `src must reject "${url}"`);
+  }
+
+  // Safe URLs MUST be preserved
+  assert.equal(sanitizeMarkdownUrl('https://github.com/owner/repo', 'href'), 'https://github.com/owner/repo');
+  assert.equal(sanitizeMarkdownUrl('#installation', 'href'), '#installation');
+  assert.equal(sanitizeMarkdownUrl('/owner/repo/blob/main/docs/guide.md', 'href'), '/owner/repo/blob/main/docs/guide.md');
+  assert.equal(sanitizeMarkdownUrl('mailto:dev@example.com', 'href'), 'mailto:dev@example.com');
+  assert.equal(sanitizeMarkdownUrl('mailto:dev@example.com', 'src'), null);
+  assert.equal(
+    sanitizeMarkdownUrl('data:image/png;base64,iVBORw0KGgo=', 'src'),
+    'data:image/png;base64,iVBORw0KGgo='
+  );
+
+  // Adversarial HTML document combining valid GitHub Markdown with multiple XSS payloads
+  const hostileHtml = [
+    '<article class="markdown-body" onclick="alert(1)" style="background:url(javascript:alert(1))">',
+    '  <h2 id="user-content-overview">Overview</h2>',
+    '  <p>Visit <a href="https://example.com" onclick="steal()">Docs</a> and <a href="javascript:alert(2)">Bad</a>.</p>',
+    '  <script>window.__pwned = true;</script>',
+    '  <style>body { display: none; }</style>',
+    '  <iframe src="https://evil.test">fallback</iframe>',
+    '  <form action="https://evil.test"><input type="text" value="secret"><button>Submit</button></form>',
+    '  <ul><li><input type="checkbox" checked onclick="alert(3)"> Done task</li></ul>',
+    '  <img src="https://example.com/pic.png" onerror="alert(4)" alt="Demo">',
+    '  <img src="data:image/svg+xml;base64,PHN2Zz4=" alt="Blocked SVG">',
+    '  <svg viewBox="0 0 16 16" width="16" height="16" onload="alert(5)"><foreignObject><script>alert(6)</script></foreignObject><path d="M1 1h14v14H1z"></path></svg>',
+    '  <table><thead><tr><th>Name</th></tr></thead><tbody><tr><td><code>ok</code></td></tr></tbody></table>',
+    '</article>',
+  ].join('\n');
+
+  const safeHtml = sanitizeRenderedMarkdownHtml(hostileHtml);
+
+  // Formal security invariants: zero executable tags, event handlers, inline styles, or dangerous schemes
+  assert.equal(/<\s*(script|style|iframe|object|embed|form|button|foreignobject)\b/i.test(safeHtml), false);
+  assert.equal(/\bon[a-z]+\s*=/i.test(safeHtml), false);
+  assert.equal(/\bstyle\s*=/i.test(safeHtml), false);
+  assert.equal(/javascript:/i.test(safeHtml), false);
+  assert.equal(/data:image\/svg\+xml/i.test(safeHtml), false);
+  assert.equal(safeHtml.includes('window.__pwned'), false);
+  assert.equal(safeHtml.includes('type="text"'), false);
+
+  // Structural preservation invariants: valid Markdown elements remain intact
+  assert.ok(safeHtml.includes('<article class="markdown-body">'));
+  assert.ok(safeHtml.includes('<h2 id="user-content-overview">Overview</h2>'));
+  assert.ok(safeHtml.includes('href="https://example.com"'));
+  assert.ok(safeHtml.includes('target="_blank"'));
+  assert.ok(safeHtml.includes('rel="noopener noreferrer"'));
+  assert.ok(safeHtml.includes('<input type="checkbox" checked="" disabled="">'));
+  assert.ok(safeHtml.includes('<img src="https://example.com/pic.png" alt="Demo">'));
+  assert.ok(safeHtml.includes('<path d="M1 1h14v14H1z">'));
+  assert.ok(safeHtml.includes('<table><thead><tr><th>Name</th></tr></thead>'));
+});
+
+test('formal state-machine verification: Markdown defaults to rendered view, toggles cleanly, and enforces non-Markdown guards', () => {
+  const actor = createActor(filePreviewMachine);
+  actor.start();
+
+  // 1. Opening a Markdown file from GitHub richText defaults to viewMode = 'rendered'
+  actor.send({
+    type: 'OPEN_FILE',
+    target: { name: 'CONTRIBUTING.md', path: 'CONTRIBUTING.md', url: '/o/r/blob/main/CONTRIBUTING.md' },
+  });
+  const mdReq = actor.getSnapshot().context.requestId;
+  const mdPreview = {
+    ...buildPlaintextBlobPreview('# Contributing\nHello', 'CONTRIBUTING.md'),
+    language: 'Markdown',
+    isMarkdown: true,
+    renderedHtml: '<article class="markdown-body"><h1>Contributing</h1><p>Hello</p></article>',
+    renderedSource: 'github_richtext' as const,
+  };
+  actor.send({ type: 'LOAD_SUCCESS', requestId: mdReq, preview: mdPreview });
+
+  assert.equal(actor.getSnapshot().value, 'ready');
+  assert.equal(actor.getSnapshot().context.viewMode, 'rendered');
+  assert.equal(actor.getSnapshot().context.rawLoadState, 'ready');
+
+  // Toggle rendered -> raw -> rendered
+  actor.send({ type: 'TOGGLE_VIEW_MODE' });
+  assert.equal(actor.getSnapshot().context.viewMode, 'raw');
+  actor.send({ type: 'SET_VIEW_MODE', viewMode: 'rendered' });
+  assert.equal(actor.getSnapshot().context.viewMode, 'rendered');
+
+  // 2. Instant on-page README reuse via OPEN_FROM_PAGE_DOM -> hydrates raw in background
+  const pageDomPreview = {
+    ...buildPlaintextBlobPreview('', 'README.md'),
+    language: 'Markdown',
+    isMarkdown: true,
+    renderedHtml: '<article class="markdown-body"><h1>On-Page README</h1></article>',
+    renderedSource: 'page_dom' as const,
+  };
+  actor.send({
+    type: 'OPEN_FROM_PAGE_DOM',
+    target: { name: 'README.md', path: 'README.md', url: '/o/r/blob/main/README.md' },
+    preview: pageDomPreview,
+  });
+  const readmeReq = actor.getSnapshot().context.requestId;
+  assert.equal(actor.getSnapshot().value, 'ready');
+  assert.equal(actor.getSnapshot().context.viewMode, 'rendered');
+  assert.equal(actor.getSnapshot().context.rawLoadState, 'loading');
+
+  // Stale hydration from earlier request must be ignored
+  actor.send({
+    type: 'RAW_HYDRATED',
+    requestId: mdReq,
+    preview: mdPreview,
+  });
+  assert.equal(actor.getSnapshot().context.rawLoadState, 'loading');
+
+  // User clicks Raw before hydration completes -> viewMode becomes 'raw' while rawLoadState stays 'loading'
+  actor.send({ type: 'SET_VIEW_MODE', viewMode: 'raw' });
+  assert.equal(actor.getSnapshot().context.viewMode, 'raw');
+  assert.equal(actor.getSnapshot().context.rawLoadState, 'loading');
+
+  // Current hydration completes -> merges rawLines while preserving page_dom renderedHtml
+  actor.send({
+    type: 'RAW_HYDRATED',
+    requestId: readmeReq,
+    preview: {
+      ...buildPlaintextBlobPreview('# On-Page README\nBody line', 'README.md'),
+      language: 'Markdown',
+      isMarkdown: true,
+    },
+  });
+  assert.equal(actor.getSnapshot().context.rawLoadState, 'ready');
+  assert.equal(actor.getSnapshot().context.preview?.rawLines.length, 2);
+  assert.equal(actor.getSnapshot().context.preview?.renderedSource, 'page_dom');
+  assert.ok(actor.getSnapshot().context.preview?.renderedHtml?.includes('On-Page README'));
+
+  // 3. Non-Markdown file MUST stay locked in 'raw' viewMode (guard rejects 'rendered' and toggle)
+  actor.send({
+    type: 'OPEN_FILE',
+    target: { name: 'server.ts', path: 'server.ts', url: '/o/r/blob/main/server.ts' },
+  });
+  const tsReq = actor.getSnapshot().context.requestId;
+  actor.send({
+    type: 'LOAD_SUCCESS',
+    requestId: tsReq,
+    preview: buildPlaintextBlobPreview('const a = 1;', 'server.ts'),
+  });
+  assert.equal(actor.getSnapshot().value, 'ready');
+  assert.equal(actor.getSnapshot().context.viewMode, 'raw');
+
+  actor.send({ type: 'SET_VIEW_MODE', viewMode: 'rendered' });
+  assert.equal(actor.getSnapshot().context.viewMode, 'raw', 'non-Markdown file must reject rendered view');
+  actor.send({ type: 'TOGGLE_VIEW_MODE' });
+  assert.equal(actor.getSnapshot().context.viewMode, 'raw', 'non-Markdown file must reject toggle');
+
+  // Close resets state completely
+  actor.send({ type: 'CLOSE' });
+  assert.equal(actor.getSnapshot().value, 'closed');
+  assert.equal(actor.getSnapshot().context.viewMode, 'raw');
+  assert.equal(actor.getSnapshot().context.rawLoadState, 'idle');
+
+  actor.stop();
+});
+

@@ -75,11 +75,265 @@ const ATTR_MAP: Record<Exclude<keyof ExtensionSettings, 'customUserCss'>, string
   enableCustomUserMods: 'data-cf-custom-mods',
 };
 
+type TreeEntryContentType =
+  | 'directory'
+  | 'file'
+  | 'submodule'
+  | 'symlink_directory'
+  | 'symlink_file';
+
 interface TreeEntry {
   name: string;
   path: string;
   type: 'dir' | 'file';
+  contentType?: TreeEntryContentType;
   url: string;
+}
+
+type GitHubFileIconKind =
+  | 'directory'
+  | 'directory_open'
+  | 'file'
+  | 'submodule'
+  | 'symlink_directory'
+  | 'symlink_file'
+  | 'chevron_right'
+  | 'link_external'
+  | 'repo';
+
+interface GitHubOcticonSpec {
+  octiconClass: string;
+  roleClass: string;
+  domSelectors: readonly string[];
+  fallbackPaths: readonly string[];
+}
+
+const GITHUB_OCTICON_SPECS: Record<GitHubFileIconKind, GitHubOcticonSpec> = {
+  directory: {
+    octiconClass: 'octicon-file-directory-fill',
+    roleClass: 'icon-directory cf-miller-icon-dir',
+    domSelectors: ['svg.octicon-file-directory-fill', 'svg.octicon-file-directory'],
+    fallbackPaths: [
+      'M1.75 1A1.75 1.75 0 0 0 0 2.75v10.5C0 14.216.784 15 1.75 15h12.5A1.75 1.75 0 0 0 16 13.25v-8.5A1.75 1.75 0 0 0 14.25 3H7.5a.25.25 0 0 1-.2-.1l-.9-1.2C6.07 1.26 5.55 1 5 1H1.75Z',
+    ],
+  },
+  directory_open: {
+    octiconClass: 'octicon-file-directory-open-fill',
+    roleClass: 'icon-directory cf-miller-icon-dir',
+    domSelectors: ['svg.octicon-file-directory-open-fill'],
+    fallbackPaths: [
+      'M.513 1.513A1.75 1.75 0 0 1 1.75 1h3.5c.55 0 1.07.26 1.4.7l.9 1.2a.25.25 0 0 0 .2.1H13a1 1 0 0 1 1 1v.5H2.75a.75.75 0 0 0 0 1.5h11.978a1 1 0 0 1 .994 1.117L15 13.25A1.75 1.75 0 0 1 13.25 15H1.75A1.75 1.75 0 0 1 0 13.25V2.75c0-.464.184-.91.513-1.237Z',
+    ],
+  },
+  file: {
+    octiconClass: 'octicon-file',
+    roleClass: 'color-fg-muted cf-miller-icon-file',
+    domSelectors: ['svg.octicon-file'],
+    fallbackPaths: [
+      'M2 1.75C2 .784 2.784 0 3.75 0h6.586c.464 0 .909.184 1.237.513l2.914 2.914c.329.328.513.773.513 1.237v9.586A1.75 1.75 0 0 1 13.25 16h-9.5A1.75 1.75 0 0 1 2 14.25Zm1.75-.25a.25.25 0 0 0-.25.25v12.5c0 .138.112.25.25.25h9.5a.25.25 0 0 0 .25-.25V6h-2.75A1.75 1.75 0 0 1 9 4.25V1.5Zm6.75.062V4.25c0 .138.112.25.25.25h2.688l-.011-.013-2.914-2.914-.013-.011Z',
+    ],
+  },
+  submodule: {
+    octiconClass: 'octicon-file-submodule',
+    roleClass: 'icon-directory cf-miller-icon-dir',
+    domSelectors: ['svg.octicon-file-submodule'],
+    fallbackPaths: [
+      'M0 2.75C0 1.784.784 1 1.75 1H5c.55 0 1.07.26 1.4.7l.9 1.2a.25.25 0 0 0 .2.1h6.75c.966 0 1.75.784 1.75 1.75v8.5A1.75 1.75 0 0 1 14.25 15H1.75A1.75 1.75 0 0 1 0 13.25Zm9.42 9.36 2.883-2.677a.25.25 0 0 0 0-.366L9.42 6.39a.249.249 0 0 0-.42.183V8.5H4.75a.75.75 0 0 0 0 1.5H9v1.927c0 .218.26.331.42.183Z',
+    ],
+  },
+  symlink_directory: {
+    octiconClass: 'octicon-file-symlink-directory',
+    roleClass: 'icon-directory cf-miller-icon-dir',
+    domSelectors: ['svg.octicon-file-symlink-directory', 'svg.octicon-file-directory-symlink'],
+    fallbackPaths: [
+      'M1.75 1A1.75 1.75 0 0 0 0 2.75v10.5C0 14.216.784 15 1.75 15h12.5A1.75 1.75 0 0 0 16 13.25v-8.5A1.75 1.75 0 0 0 14.25 3H7.5a.25.25 0 0 1-.2-.1l-.9-1.2C6.07 1.26 5.55 1 5 1H1.75Zm4 11a.75.75 0 0 1-.75-.75v-1.5a.75.75 0 0 1 1.5 0v.69l1.72-1.72a.75.75 0 1 1 1.06 1.06L7.56 11.5h.69a.75.75 0 0 1 0 1.5h-2.5Z',
+    ],
+  },
+  symlink_file: {
+    octiconClass: 'octicon-file-symlink-file',
+    roleClass: 'color-fg-muted cf-miller-icon-file',
+    domSelectors: ['svg.octicon-file-symlink-file'],
+    fallbackPaths: [
+      'M2 1.75C2 .784 2.784 0 3.75 0h6.586c.464 0 .909.184 1.237.513l2.914 2.914c.329.328.513.773.513 1.237v9.586A1.75 1.75 0 0 1 13.25 16h-9.5A1.75 1.75 0 0 1 2 14.25Zm1.75-.25a.25.25 0 0 0-.25.25v12.5c0 .138.112.25.25.25h9.5a.25.25 0 0 0 .25-.25V6h-2.75A1.75 1.75 0 0 1 9 4.25V1.5Zm6.75.062V4.25c0 .138.112.25.25.25h2.688l-.011-.013-2.914-2.914-.013-.011ZM5.75 12a.75.75 0 0 1-.75-.75v-1.5a.75.75 0 0 1 1.5 0v.69l1.72-1.72a.75.75 0 1 1 1.06 1.06L7.56 11.5h.69a.75.75 0 0 1 0 1.5h-2.5Z',
+    ],
+  },
+  chevron_right: {
+    octiconClass: 'octicon-chevron-right',
+    roleClass: 'cf-miller-chevron',
+    domSelectors: ['svg.octicon-chevron-right'],
+    fallbackPaths: [
+      'M6.22 3.22a.75.75 0 0 1 1.06 0l4.25 4.25a.75.75 0 0 1 0 1.06l-4.25 4.25a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042L9.94 8 6.22 4.28a.75.75 0 0 1 0-1.06Z',
+    ],
+  },
+  link_external: {
+    octiconClass: 'octicon-link-external',
+    roleClass: 'cf-miller-open-icon',
+    domSelectors: ['svg.octicon-link-external'],
+    fallbackPaths: [
+      'M3.75 2h3.5a.75.75 0 0 1 0 1.5h-3.5a.25.25 0 0 0-.25.25v8.5c0 .138.112.25.25.25h8.5a.25.25 0 0 0 .25-.25v-3.5a.75.75 0 0 1 1.5 0v3.5A1.75 1.75 0 0 1 12.25 14h-8.5A1.75 1.75 0 0 1 2 12.25v-8.5C2 2.784 2.784 2 3.75 2Zm6.854-1h4.146a.25.25 0 0 1 .25.25v4.146a.25.25 0 0 1-.427.177L13.03 4.03 9.28 7.78a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042l3.75-3.75-1.543-1.543A.25.25 0 0 1 10.604 1Z',
+    ],
+  },
+  repo: {
+    octiconClass: 'octicon-repo',
+    roleClass: 'cf-miller-repo-icon',
+    domSelectors: ['svg.octicon-repo'],
+    fallbackPaths: [
+      'M2 2.5A2.5 2.5 0 0 1 4.5 0h8.75a.75.75 0 0 1 .75.75v12.5a.75.75 0 0 1-.75.75h-2.5a.75.75 0 0 1 0-1.5h1.75v-2h-8a1 1 0 0 0-.714 1.7.75.75 0 1 1-1.072 1.05A2.495 2.495 0 0 1 2 11.5Zm10.5-1h-8a1 1 0 0 0-1 1v6.708A2.486 2.486 0 0 1 4.5 9h8ZM5 12.25a.25.25 0 0 1 .25-.25h3.5a.25.25 0 0 1 .25.25v3.25a.25.25 0 0 1-.4.2l-1.45-1.087a.249.249 0 0 0-.3 0L5.4 15.7a.25.25 0 0 1-.4-.2Z',
+    ],
+  },
+};
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const SAFE_SVG_TAGS = new Set(['path', 'circle', 'rect', 'polygon', 'polyline', 'line', 'ellipse', 'g']);
+const SAFE_SVG_ATTRS = new Set([
+  'd',
+  'cx',
+  'cy',
+  'r',
+  'rx',
+  'ry',
+  'x',
+  'y',
+  'width',
+  'height',
+  'points',
+  'x1',
+  'y1',
+  'x2',
+  'y2',
+  'fill-rule',
+  'clip-rule',
+  'transform',
+]);
+
+const githubDomOcticonCache = new Map<GitHubFileIconKind, SVGSVGElement>();
+
+function normalizeTreeEntryContentType(
+  rawContentType: string | undefined | null,
+  fallbackType: 'dir' | 'file'
+): TreeEntryContentType {
+  switch (rawContentType) {
+    case 'directory':
+      return 'directory';
+    case 'submodule':
+      return 'submodule';
+    case 'symlink_directory':
+      return 'symlink_directory';
+    case 'symlink_file':
+      return 'symlink_file';
+    case 'file':
+      return 'file';
+    default:
+      return fallbackType === 'dir' ? 'directory' : 'file';
+  }
+}
+
+function detectTableRowContentType(
+  row: Element,
+  fallbackType: 'dir' | 'file'
+): TreeEntryContentType {
+  if (row.querySelector('svg.octicon-file-submodule')) return 'submodule';
+  if (row.querySelector('svg.octicon-file-symlink-directory, svg.octicon-file-directory-symlink')) {
+    return 'symlink_directory';
+  }
+  if (row.querySelector('svg.octicon-file-symlink-file')) return 'symlink_file';
+  return fallbackType === 'dir' ? 'directory' : 'file';
+}
+
+function resolveFileBrowserIconKind(
+  entry: { type: 'dir' | 'file'; contentType?: TreeEntryContentType },
+  isSelected: boolean
+): GitHubFileIconKind {
+  const normalized = normalizeTreeEntryContentType(entry.contentType, entry.type);
+  switch (normalized) {
+    case 'submodule':
+      return 'submodule';
+    case 'symlink_directory':
+      return 'symlink_directory';
+    case 'symlink_file':
+      return 'symlink_file';
+    case 'directory':
+      return isSelected ? 'directory_open' : 'directory';
+    case 'file':
+      return 'file';
+  }
+}
+
+function cloneSafeSvgGeometry(source: Element, target: Element): boolean {
+  let copiedAny = false;
+  for (const child of Array.from(source.children)) {
+    const tag = child.tagName.toLowerCase();
+    if (!SAFE_SVG_TAGS.has(tag)) continue;
+    const cloned = document.createElementNS(SVG_NS, tag);
+    for (const attr of Array.from(child.attributes)) {
+      const name = attr.name.toLowerCase();
+      if (SAFE_SVG_ATTRS.has(name)) {
+        cloned.setAttribute(name, attr.value);
+      }
+    }
+    if (tag === 'g') {
+      if (cloneSafeSvgGeometry(child, cloned)) {
+        target.appendChild(cloned);
+        copiedAny = true;
+      }
+    } else {
+      target.appendChild(cloned);
+      copiedAny = true;
+    }
+  }
+  return copiedAny;
+}
+
+/**
+ * Creates a crisp GitHub Octicon SVG, reusing an existing Octicon already rendered
+ * on the live GitHub page DOM whenever available, and falling back to the exact
+ * canonical Primer Octicon path otherwise.
+ */
+function createGitHubOcticon(kind: GitHubFileIconKind, size = 16): SVGSVGElement {
+  const spec = GITHUB_OCTICON_SPECS[kind];
+  let template = githubDomOcticonCache.get(kind) || null;
+  let source: 'github_dom' | 'fallback' = template ? 'github_dom' : 'fallback';
+
+  if (!template) {
+    for (const selector of spec.domSelectors) {
+      const candidates = Array.from(document.querySelectorAll<SVGSVGElement>(selector));
+      const nativeSvg = candidates.find(
+        (el) => !el.closest('.cf-miller-wrapper, .cf-file-modal-backdrop, .cf-sidebar-miller-bar')
+      );
+      if (!nativeSvg) continue;
+      const cleanTemplate = document.createElementNS(SVG_NS, 'svg');
+      cleanTemplate.setAttribute('viewBox', nativeSvg.getAttribute('viewBox') || '0 0 16 16');
+      if (cloneSafeSvgGeometry(nativeSvg, cleanTemplate)) {
+        githubDomOcticonCache.set(kind, cleanTemplate);
+        template = cleanTemplate;
+        source = 'github_dom';
+        break;
+      }
+    }
+  }
+
+  const svg = template
+    ? (template.cloneNode(true) as SVGSVGElement)
+    : (() => {
+        const fallbackSvg = document.createElementNS(SVG_NS, 'svg');
+        fallbackSvg.setAttribute('viewBox', '0 0 16 16');
+        for (const d of spec.fallbackPaths) {
+          const path = document.createElementNS(SVG_NS, 'path');
+          path.setAttribute('d', d);
+          fallbackSvg.appendChild(path);
+        }
+        return fallbackSvg;
+      })();
+
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('focusable', 'false');
+  svg.setAttribute('width', String(size));
+  svg.setAttribute('height', String(size));
+  svg.setAttribute('fill', 'currentColor');
+  svg.setAttribute('class', `octicon ${spec.octiconClass} cf-miller-icon ${spec.roleClass}`);
+  svg.setAttribute('data-cf-icon-kind', kind);
+  svg.setAttribute('data-cf-icon-source', source);
+  return svg;
 }
 
 let currentSettings: ExtensionSettings = { ...DEFAULT_SETTINGS };
@@ -1385,6 +1639,7 @@ function parseRepoContextFromTable(table: HTMLElement): RepoContext | null {
       name: visibleName,
       path: itemPath,
       type: itemType,
+      contentType: detectTableRowContentType(row, itemType),
       url: href,
     });
   }
@@ -1468,10 +1723,12 @@ function extractTreeItemsFromPayload(
           ? `${parentPath}/${name}`
           : name;
     const encodedPath = fullPath.split('/').map(encodeURIComponent).join('/');
+    const fallbackType: 'dir' | 'file' = isDir ? 'dir' : 'file';
     return {
       name,
       path: fullPath,
-      type: isDir ? 'dir' : 'file',
+      type: fallbackType,
+      contentType: normalizeTreeEntryContentType(it.contentType, fallbackType),
       url: (isDir ? repoCtx.treeBaseUrl : repoCtx.blobBaseUrl) + encodedPath,
     };
   });
@@ -1587,10 +1844,12 @@ async function fetchDirectoryChildren(
           if (!name || name === '..' || !href) continue;
           const isDir = href.includes('/tree/');
           const fullPath = dirEntry.path ? `${dirEntry.path}/${name}` : name;
+          const fallbackType: 'dir' | 'file' = isDir ? 'dir' : 'file';
           scraped.push({
             name,
             path: fullPath,
-            type: isDir ? 'dir' : 'file',
+            type: fallbackType,
+            contentType: detectTableRowContentType(row, fallbackType),
             url: href,
           });
         }
@@ -1618,12 +1877,22 @@ async function fetchDirectoryChildren(
       if (Array.isArray(items)) {
         const mapped: TreeEntry[] = items.map(
           (it: { name: string; path: string; type: string }) => {
-            const isDir = it.type === 'dir';
+            const isDir = it.type === 'dir' || it.type === 'submodule';
+            const fallbackType: 'dir' | 'file' = isDir ? 'dir' : 'file';
+            const contentType: TreeEntryContentType =
+              it.type === 'submodule'
+                ? 'submodule'
+                : it.type === 'symlink'
+                  ? 'symlink_file'
+                  : fallbackType === 'dir'
+                    ? 'directory'
+                    : 'file';
             const encodedPath = it.path.split('/').map(encodeURIComponent).join('/');
             return {
               name: it.name,
               path: it.path,
-              type: isDir ? 'dir' : 'file',
+              type: fallbackType,
+              contentType,
               url: (isDir ? repoCtx.treeBaseUrl : repoCtx.blobBaseUrl) + encodedPath,
             };
           }
@@ -1655,6 +1924,9 @@ type FilePreviewModalState =
   | 'error';
 
 type FilePreviewRenderMode = 'highlighted' | 'plaintext';
+type FilePreviewViewMode = 'rendered' | 'raw';
+type RenderedMarkdownSource = 'page_dom' | 'github_richtext';
+type RawLoadState = 'idle' | 'loading' | 'ready' | 'error';
 
 type RawStyleDirective =
   | readonly [number, number, string]
@@ -1672,6 +1944,9 @@ interface ParsedModalBlob {
   stylingDirectives: RawStyleDirective[][] | null;
   colorizedLines: string[] | null;
   mode: FilePreviewRenderMode;
+  isMarkdown: boolean;
+  renderedHtml: string | null;
+  renderedSource: RenderedMarkdownSource | null;
   isLarge: boolean;
   isTruncated: boolean;
   isBinary: boolean;
@@ -1690,8 +1965,217 @@ const CF_CODE_ROW_HEIGHT = 20;
 const CF_VIRTUAL_OVERSCAN = 24;
 const CF_PREVIEW_CACHE_LIMIT = 12;
 const CF_SAFE_PL_CLASS_RE = /^pl-[a-z0-9-]+(?:\s+pl-[a-z0-9-]+)*$/i;
+const CF_MARKDOWN_FILE_RE = /\.(?:md|markdown|mdown|mkd|mkdn|mkdown|mdx)$/i;
+const CF_ROOT_README_RE = /^readme(?:\.(?:md|markdown|mdown|mkd|mkdn|mkdown|mdx))?$/i;
+const CF_SAFE_DATA_IMAGE_RE = /^data:image\/(?:png|jpeg|jpg|gif|webp);base64,[a-z0-9+/=\s]+$/i;
+const CF_URL_CTRL_RE = /[\u0000-\u001f\u007f]+/g;
+
+const CF_SAFE_MD_TAGS = new Set([
+  'article', 'section', 'div', 'span', 'p', 'br', 'hr',
+  'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
+  'a', 'strong', 'b', 'em', 'i', 'del', 's', 'ins', 'mark', 'small', 'sub', 'sup', 'kbd', 'abbr', 'q', 'cite',
+  'ul', 'ol', 'li', 'dl', 'dt', 'dd',
+  'blockquote', 'pre', 'code', 'var', 'samp',
+  'table', 'thead', 'tbody', 'tfoot', 'tr', 'th', 'td', 'caption', 'colgroup', 'col',
+  'details', 'summary',
+  'img', 'picture', 'source', 'figure', 'figcaption',
+  'input',
+]);
+
+const CF_SAFE_SVG_TAGS = new Set([
+  'svg', 'g', 'path', 'circle', 'rect', 'line', 'polyline', 'polygon', 'title',
+]);
+
+const CF_DROP_SUBTREE_TAGS = new Set([
+  'script', 'style', 'iframe', 'object', 'embed', 'applet', 'form', 'textarea',
+  'select', 'option', 'button', 'meta', 'link', 'base', 'template', 'noscript',
+  'foreignobject', 'math',
+]);
+
+const CF_SAFE_MD_ATTRS = new Set([
+  'class', 'id', 'dir', 'lang', 'title', 'alt', 'align', 'valign',
+  'width', 'height', 'colspan', 'rowspan', 'scope', 'start', 'reversed',
+  'open', 'role', 'aria-label', 'aria-hidden', 'aria-labelledby', 'itemprop',
+  'tabindex', 'href', 'src', 'srcset', 'media', 'type', 'checked', 'disabled',
+  'viewbox', 'd', 'fill', 'fill-rule', 'clip-rule', 'stroke', 'stroke-width',
+  'cx', 'cy', 'r', 'x', 'y', 'rx', 'ry', 'x1', 'y1', 'x2', 'y2', 'points',
+  'loading', 'decoding',
+]);
 
 const filePreviewCache = new Map<string, CachedPreviewOutcome>();
+
+function isMarkdownPreviewFile(filename: string, language?: string | null): boolean {
+  if (typeof language === 'string' && /^markdown$/i.test(language.trim())) return true;
+  return typeof filename === 'string' && CF_MARKDOWN_FILE_RE.test(filename.trim());
+}
+
+function isRootReadmeFilePath(path: string): boolean {
+  if (typeof path !== 'string') return false;
+  const trimmed = path.trim().replace(/^\/+/, '');
+  if (!trimmed || trimmed.includes('/')) return false;
+  return CF_ROOT_README_RE.test(trimmed);
+}
+
+function sanitizeMarkdownUrl(rawUrl: string | null | undefined, kind: 'href' | 'src'): string | null {
+  if (typeof rawUrl !== 'string') return null;
+  const cleaned = rawUrl.replace(CF_URL_CTRL_RE, '').trim();
+  if (!cleaned || cleaned.startsWith('//')) return null;
+  if (
+    cleaned.startsWith('#') ||
+    cleaned.startsWith('/') ||
+    cleaned.startsWith('./') ||
+    cleaned.startsWith('../') ||
+    cleaned.startsWith('?')
+  ) {
+    return cleaned;
+  }
+  if (kind === 'src' && CF_SAFE_DATA_IMAGE_RE.test(cleaned)) {
+    return cleaned;
+  }
+  const schemeMatch = cleaned.match(/^([a-zA-Z][a-zA-Z0-9+.-]*):/);
+  if (!schemeMatch) return cleaned;
+  const scheme = schemeMatch[1].toLowerCase();
+  if (scheme === 'https' || scheme === 'http') return cleaned;
+  if (kind === 'href' && scheme === 'mailto') return cleaned;
+  return null;
+}
+
+/**
+ * Strictly sanitizes rendered Markdown HTML using an inert DOMParser document
+ * and builds fresh allowlisted DOM nodes (zero unsafe innerHTML injection).
+ */
+function buildSanitizedMarkdownFragment(rawHtml: string): DocumentFragment {
+  const frag = document.createDocumentFragment();
+  if (!rawHtml || typeof rawHtml !== 'string') return frag;
+
+  const parsedDoc = new DOMParser().parseFromString(rawHtml, 'text/html');
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+
+  const sanitizeNode = (node: Node, insideSvg: boolean): Node | null => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      return document.createTextNode(node.textContent || '');
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) {
+      return null;
+    }
+
+    const srcEl = node as Element;
+    const tag = srcEl.tagName.toLowerCase();
+
+    if (CF_DROP_SUBTREE_TAGS.has(tag)) {
+      return null;
+    }
+
+    const isSvgTag = CF_SAFE_SVG_TAGS.has(tag);
+    const isHtmlTag = !insideSvg && CF_SAFE_MD_TAGS.has(tag);
+
+    if (!isSvgTag && !isHtmlTag) {
+      // Unwrap unknown non-dangerous wrapper elements while keeping sanitized children
+      const wrapperFrag = document.createDocumentFragment();
+      for (const child of Array.from(srcEl.childNodes)) {
+        const cleanChild = sanitizeNode(child, insideSvg);
+        if (cleanChild) wrapperFrag.appendChild(cleanChild);
+      }
+      return wrapperFrag;
+    }
+
+    if (tag === 'input') {
+      const typeVal = (srcEl.getAttribute('type') || '').trim().toLowerCase();
+      if (typeVal !== 'checkbox') return null;
+      const checkbox = document.createElement('input');
+      checkbox.type = 'checkbox';
+      checkbox.disabled = true;
+      if (srcEl.hasAttribute('checked')) checkbox.checked = true;
+      const cls = srcEl.getAttribute('class');
+      if (cls) checkbox.className = cls;
+      return checkbox;
+    }
+
+    const dstEl = isSvgTag
+      ? document.createElementNS(SVG_NS, tag)
+      : document.createElement(tag);
+
+    let hasExternalHref = false;
+
+    for (const attr of Array.from(srcEl.attributes)) {
+      const lower = attr.name.toLowerCase();
+      if (lower.startsWith('on') || !CF_SAFE_MD_ATTRS.has(lower)) continue;
+
+      if (lower === 'href') {
+        const safeHref = sanitizeMarkdownUrl(attr.value, 'href');
+        if (!safeHref) continue;
+        dstEl.setAttribute('href', safeHref);
+        if (/^https?:\/\//i.test(safeHref)) hasExternalHref = true;
+        continue;
+      }
+
+      if (lower === 'src') {
+        const safeSrc = sanitizeMarkdownUrl(attr.value, 'src');
+        if (!safeSrc) continue;
+        dstEl.setAttribute('src', safeSrc);
+        continue;
+      }
+
+      if (lower === 'srcset') {
+        const safeEntries = attr.value
+          .split(',')
+          .map((p) => p.trim())
+          .filter(Boolean)
+          .map((entry) => {
+            const parts = entry.split(/\s+/);
+            const safeUrl = sanitizeMarkdownUrl(parts[0], 'src');
+            return safeUrl ? [safeUrl, ...parts.slice(1)].join(' ') : null;
+          })
+          .filter((v): v is string => Boolean(v));
+        if (safeEntries.length > 0) {
+          dstEl.setAttribute('srcset', safeEntries.join(', '));
+        }
+        continue;
+      }
+
+      const outAttrName = lower === 'viewbox' ? 'viewBox' : lower;
+      dstEl.setAttribute(outAttrName, attr.value);
+    }
+
+    if (tag === 'a' && hasExternalHref) {
+      dstEl.setAttribute('target', '_blank');
+      dstEl.setAttribute('rel', 'noopener noreferrer');
+    }
+
+    const nextInsideSvg = insideSvg || isSvgTag;
+    for (const child of Array.from(srcEl.childNodes)) {
+      const cleanChild = sanitizeNode(child, nextInsideSvg);
+      if (cleanChild) dstEl.appendChild(cleanChild);
+    }
+
+    return dstEl;
+  };
+
+  for (const child of Array.from(parsedDoc.body.childNodes)) {
+    const clean = sanitizeNode(child, false);
+    if (clean) frag.appendChild(clean);
+  }
+
+  return frag;
+}
+
+/**
+ * Reuses the already-rendered README `<article class="markdown-body">` currently present
+ * on the GitHub repository front page whenever the user previews the root README.
+ */
+function findOnPageRenderedReadme(item: TreeEntry): string | null {
+  if (!isRootReadmeFilePath(item.path)) return null;
+  const article =
+    document.querySelector<HTMLElement>('[data-cf-readme-branch="true"] article.markdown-body') ||
+    document.querySelector<HTMLElement>('#readme article.markdown-body') ||
+    document.querySelector<HTMLElement>('[data-testid="readme"] article.markdown-body') ||
+    document.querySelector<HTMLElement>('article.markdown-body[itemprop="text"]');
+  if (!article) return null;
+  // Never reuse our own modal's rendered container
+  if (article.closest('.cf-file-modal-backdrop')) return null;
+  const html = article.outerHTML;
+  return html && html.trim().length > 0 ? html : null;
+}
 
 function formatPreviewBytes(bytes: number | null | undefined): string {
   if (bytes == null || !Number.isFinite(bytes) || bytes < 0) return 'Unknown size';
@@ -1990,6 +2474,23 @@ function parseGitHubEmbeddedBlob(rootJson: unknown, fallbackFilename: string): P
       ? blobMeta.displayName.trim()
       : fallbackFilename;
 
+  const blobRoute =
+    payload.codeViewBlobRoute && typeof payload.codeViewBlobRoute === 'object'
+      ? (payload.codeViewBlobRoute as Record<string, unknown>)
+      : null;
+
+  const rawRichText =
+    typeof blobRoute?.richText === 'string' && blobRoute.richText.trim()
+      ? blobRoute.richText.trim()
+      : typeof layoutRoute?.richText === 'string' && layoutRoute.richText.trim()
+        ? layoutRoute.richText.trim()
+        : typeof blobMeta?.richText === 'string' && blobMeta.richText.trim()
+          ? blobMeta.richText.trim()
+          : null;
+
+  const isMarkdown = isMarkdownPreviewFile(filename, language);
+  const renderedHtml = isMarkdown && rawRichText ? rawRichText : null;
+
   return {
     filename,
     language,
@@ -2005,6 +2506,9 @@ function parseGitHubEmbeddedBlob(rootJson: unknown, fallbackFilename: string): P
       hasUsableGitHubDirectives(stylingDirectives) || hasUsableColorizedLines(colorizedLines)
         ? 'highlighted'
         : 'plaintext',
+    isMarkdown,
+    renderedHtml,
+    renderedSource: renderedHtml ? 'github_richtext' : null,
     isLarge,
     isTruncated,
     isBinary,
@@ -2081,6 +2585,8 @@ function appendHighlightedLineNodes(
 
 interface FilePreviewModalController {
   state: FilePreviewModalState;
+  viewMode: FilePreviewViewMode;
+  rawLoadState: RawLoadState;
   requestId: number;
   abortController: AbortController | null;
   target: TreeEntry | null;
@@ -2094,6 +2600,9 @@ interface FilePreviewModalController {
   backdropEl: HTMLElement | null;
   titleEl: HTMLElement | null;
   metaEl: HTMLElement | null;
+  viewToggleEl: HTMLElement | null;
+  renderedBtn: HTMLButtonElement | null;
+  rawBtn: HTMLButtonElement | null;
   copyBtn: HTMLButtonElement | null;
   openOriginalLink: HTMLAnchorElement | null;
   closeBtn: HTMLButtonElement | null;
@@ -2103,6 +2612,8 @@ interface FilePreviewModalController {
   noticeMetaEl: HTMLElement | null;
   noticeOriginalLink: HTMLAnchorElement | null;
   noticeRetryBtn: HTMLButtonElement | null;
+  markdownViewportEl: HTMLElement | null;
+  markdownInnerEl: HTMLElement | null;
   viewportEl: HTMLElement | null;
   spacerEl: HTMLElement | null;
   sliceEl: HTMLElement | null;
@@ -2111,6 +2622,8 @@ interface FilePreviewModalController {
 
 const filePreviewCtrl: FilePreviewModalController = {
   state: 'closed',
+  viewMode: 'raw',
+  rawLoadState: 'idle',
   requestId: 0,
   abortController: null,
   target: null,
@@ -2124,6 +2637,9 @@ const filePreviewCtrl: FilePreviewModalController = {
   backdropEl: null,
   titleEl: null,
   metaEl: null,
+  viewToggleEl: null,
+  renderedBtn: null,
+  rawBtn: null,
   copyBtn: null,
   openOriginalLink: null,
   closeBtn: null,
@@ -2133,6 +2649,8 @@ const filePreviewCtrl: FilePreviewModalController = {
   noticeMetaEl: null,
   noticeOriginalLink: null,
   noticeRetryBtn: null,
+  markdownViewportEl: null,
+  markdownInnerEl: null,
   viewportEl: null,
   spacerEl: null,
   sliceEl: null,
@@ -2231,6 +2749,85 @@ function renderVirtualFileSlice(force = false): void {
   slice.replaceChildren(frag);
 }
 
+function setFilePreviewViewMode(nextView: FilePreviewViewMode): void {
+  const hasRendered = Boolean(filePreviewCtrl.preview?.renderedHtml);
+  const effectiveView: FilePreviewViewMode =
+    nextView === 'rendered' && hasRendered ? 'rendered' : 'raw';
+  filePreviewCtrl.viewMode = effectiveView;
+
+  if (filePreviewCtrl.backdropEl) {
+    filePreviewCtrl.backdropEl.setAttribute('data-cf-preview-view', effectiveView);
+    filePreviewCtrl.backdropEl.setAttribute('data-cf-has-rendered', hasRendered ? 'true' : 'false');
+  }
+  if (filePreviewCtrl.renderedBtn) {
+    filePreviewCtrl.renderedBtn.setAttribute(
+      'aria-pressed',
+      effectiveView === 'rendered' ? 'true' : 'false'
+    );
+  }
+  if (filePreviewCtrl.rawBtn) {
+    filePreviewCtrl.rawBtn.setAttribute(
+      'aria-pressed',
+      effectiveView === 'raw' ? 'true' : 'false'
+    );
+  }
+
+  updateFilePreviewMetaLine();
+
+  if (
+    filePreviewCtrl.state === 'ready' &&
+    effectiveView === 'raw' &&
+    filePreviewCtrl.rawLoadState === 'ready'
+  ) {
+    renderVirtualFileSlice(true);
+    requestAnimationFrame(() => renderVirtualFileSlice(false));
+    filePreviewCtrl.viewportEl?.focus();
+  } else if (filePreviewCtrl.state === 'ready' && effectiveView === 'rendered') {
+    filePreviewCtrl.markdownViewportEl?.focus();
+  }
+}
+
+function setFilePreviewRawLoadState(nextRawState: RawLoadState): void {
+  filePreviewCtrl.rawLoadState = nextRawState;
+  if (filePreviewCtrl.backdropEl) {
+    filePreviewCtrl.backdropEl.setAttribute('data-cf-raw-state', nextRawState);
+  }
+  if (filePreviewCtrl.copyBtn) {
+    filePreviewCtrl.copyBtn.disabled = nextRawState !== 'ready';
+  }
+}
+
+function updateFilePreviewMetaLine(): void {
+  const preview = filePreviewCtrl.preview;
+  if (!preview || !filePreviewCtrl.metaEl || filePreviewCtrl.state !== 'ready') return;
+
+  const metaParts: string[] = [];
+  if (filePreviewCtrl.viewMode === 'rendered' && preview.renderedHtml) {
+    metaParts.push(preview.language || 'Markdown');
+    if (preview.lineCount > 0) {
+      metaParts.push(`${preview.lineCount.toLocaleString()} ${preview.lineCount === 1 ? 'line' : 'lines'}`);
+    }
+    if (preview.formattedSize) metaParts.push(preview.formattedSize);
+    metaParts.push(
+      preview.renderedSource === 'page_dom' ? 'Rendered from GitHub page' : 'Rendered Markdown'
+    );
+  } else {
+    if (preview.mode === 'highlighted' && preview.language) {
+      metaParts.push(preview.language);
+    } else if (preview.mode === 'plaintext') {
+      metaParts.push(
+        preview.language && preview.language !== 'Text'
+          ? `${preview.language} (Plaintext)`
+          : 'Plaintext'
+      );
+    }
+    metaParts.push(`${preview.lineCount.toLocaleString()} ${preview.lineCount === 1 ? 'line' : 'lines'}`);
+    if (preview.formattedSize) metaParts.push(preview.formattedSize);
+    metaParts.push(preview.mode === 'highlighted' ? 'GitHub syntax' : 'Striped plaintext');
+  }
+  filePreviewCtrl.metaEl.textContent = metaParts.join(' · ');
+}
+
 function setFilePreviewModalState(nextState: FilePreviewModalState): void {
   const wasClosed = filePreviewCtrl.state === 'closed';
   filePreviewCtrl.state = nextState;
@@ -2274,6 +2871,11 @@ function closeFilePreviewModal(): void {
   if (filePreviewCtrl.sliceEl) {
     filePreviewCtrl.sliceEl.innerHTML = '';
   }
+  if (filePreviewCtrl.markdownInnerEl) {
+    filePreviewCtrl.markdownInnerEl.replaceChildren();
+  }
+  setFilePreviewRawLoadState('idle');
+  setFilePreviewViewMode('raw');
   setFilePreviewModalState('closed');
   if (restoreEl && restoreEl.isConnected) {
     try {
@@ -2305,6 +2907,9 @@ function ensureFilePreviewModalMounted(): void {
   backdrop.setAttribute('data-testid', 'cf-file-preview-backdrop');
   backdrop.setAttribute('data-cf-preview-state', 'closed');
   backdrop.setAttribute('data-cf-preview-mode', 'plaintext');
+  backdrop.setAttribute('data-cf-preview-view', 'raw');
+  backdrop.setAttribute('data-cf-has-rendered', 'false');
+  backdrop.setAttribute('data-cf-raw-state', 'idle');
   backdrop.addEventListener('click', (e) => {
     if (e.target === backdrop) closeFilePreviewModal();
   });
@@ -2324,8 +2929,7 @@ function ensureFilePreviewModalMounted(): void {
 
   const titleRow = document.createElement('div');
   titleRow.className = 'cf-file-modal-title-row';
-  titleRow.innerHTML =
-    '<svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="currentColor"><path d="M2 1.75C2 .784 2.784 0 3.75 0h6.586c.464 0 .909.184 1.237.513l2.914 2.914c.329.328.513.773.513 1.237v9.586A1.75 1.75 0 0 1 13.25 16h-9.5A1.75 1.75 0 0 1 2 14.25Zm1.75-.25a.25.25 0 0 0-.25.25v12.5c0 .138.112.25.25.25h9.5a.25.25 0 0 0 .25-.25V6h-2.75A1.75 1.75 0 0 1 9 4.25V1.5Zm6.75.062V4.25c0 .138.112.25.25.25h2.688l-.011-.013-2.914-2.914-.013-.011Z"></path></svg>';
+  titleRow.appendChild(createGitHubOcticon('file', 15));
 
   const titleEl = document.createElement('h2');
   titleEl.id = 'cf-file-modal-title';
@@ -2343,6 +2947,32 @@ function ensureFilePreviewModalMounted(): void {
   const actions = document.createElement('div');
   actions.className = 'cf-file-modal-actions';
 
+  // Segmented Rendered / Raw toggle (visible only for Markdown files with rendered content)
+  const viewToggleEl = document.createElement('div');
+  viewToggleEl.className = 'cf-file-modal-view-toggle';
+  viewToggleEl.setAttribute('role', 'group');
+  viewToggleEl.setAttribute('aria-label', 'Markdown view mode');
+  viewToggleEl.setAttribute('data-testid', 'cf-file-preview-view-toggle');
+
+  const renderedBtn = document.createElement('button');
+  renderedBtn.type = 'button';
+  renderedBtn.className = 'cf-file-modal-view-btn';
+  renderedBtn.setAttribute('data-testid', 'cf-file-preview-btn-rendered');
+  renderedBtn.setAttribute('aria-pressed', 'false');
+  renderedBtn.textContent = 'Rendered';
+  renderedBtn.addEventListener('click', () => setFilePreviewViewMode('rendered'));
+
+  const rawBtn = document.createElement('button');
+  rawBtn.type = 'button';
+  rawBtn.className = 'cf-file-modal-view-btn';
+  rawBtn.setAttribute('data-testid', 'cf-file-preview-btn-raw');
+  rawBtn.setAttribute('aria-pressed', 'true');
+  rawBtn.textContent = 'Raw';
+  rawBtn.addEventListener('click', () => setFilePreviewViewMode('raw'));
+
+  viewToggleEl.appendChild(renderedBtn);
+  viewToggleEl.appendChild(rawBtn);
+
   const copyBtn = document.createElement('button');
   copyBtn.type = 'button';
   copyBtn.className = 'cf-file-modal-btn';
@@ -2351,7 +2981,7 @@ function ensureFilePreviewModalMounted(): void {
   copyBtn.textContent = 'Copy';
   copyBtn.addEventListener('click', async () => {
     const preview = filePreviewCtrl.preview;
-    if (!preview) return;
+    if (!preview || filePreviewCtrl.rawLoadState !== 'ready') return;
     const text = preview.rawLines.join('\n');
     try {
       await navigator.clipboard.writeText(text);
@@ -2382,6 +3012,7 @@ function ensureFilePreviewModalMounted(): void {
   closeBtn.textContent = '×';
   closeBtn.addEventListener('click', closeFilePreviewModal);
 
+  actions.appendChild(viewToggleEl);
   actions.appendChild(copyBtn);
   actions.appendChild(openOriginalLink);
   actions.appendChild(closeBtn);
@@ -2444,6 +3075,37 @@ function ensureFilePreviewModalMounted(): void {
   noticeBox.appendChild(noticeMeta);
   noticeBox.appendChild(noticeActions);
 
+  // Rendered Markdown viewport (reuses GitHub's native .markdown-body styling)
+  const markdownViewport = document.createElement('div');
+  markdownViewport.className = 'cf-file-modal-markdown-viewport';
+  markdownViewport.setAttribute('role', 'region');
+  markdownViewport.setAttribute('aria-label', 'Rendered Markdown preview');
+  markdownViewport.setAttribute('tabindex', '0');
+  markdownViewport.setAttribute('data-testid', 'cf-file-preview-markdown');
+
+  const markdownInner = document.createElement('div');
+  markdownInner.className = 'cf-file-modal-markdown-inner';
+  markdownViewport.appendChild(markdownInner);
+
+  // Smoothly scroll in-document #hash anchor links inside the modal instead of leaving the page
+  markdownViewport.addEventListener('click', (e) => {
+    const targetEl = e.target as HTMLElement | null;
+    const anchor = targetEl?.closest?.('a[href^="#"]') as HTMLAnchorElement | null;
+    if (!anchor) return;
+    const hash = anchor.getAttribute('href') || '';
+    const rawId = decodeURIComponent(hash.slice(1));
+    if (!rawId) return;
+    const candidates = [rawId, `user-content-${rawId}`];
+    for (const id of candidates) {
+      const dest = markdownInner.querySelector(`[id="${CSS.escape(id)}"]`) as HTMLElement | null;
+      if (dest) {
+        e.preventDefault();
+        dest.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        return;
+      }
+    }
+  });
+
   // Virtualized code viewport
   const viewport = document.createElement('div');
   viewport.className = 'cf-file-modal-viewport';
@@ -2474,6 +3136,7 @@ function ensureFilePreviewModalMounted(): void {
 
   body.appendChild(loadingBox);
   body.appendChild(noticeBox);
+  body.appendChild(markdownViewport);
   body.appendChild(viewport);
 
   dialog.appendChild(header);
@@ -2484,6 +3147,9 @@ function ensureFilePreviewModalMounted(): void {
   filePreviewCtrl.backdropEl = backdrop;
   filePreviewCtrl.titleEl = titleEl;
   filePreviewCtrl.metaEl = metaEl;
+  filePreviewCtrl.viewToggleEl = viewToggleEl;
+  filePreviewCtrl.renderedBtn = renderedBtn;
+  filePreviewCtrl.rawBtn = rawBtn;
   filePreviewCtrl.copyBtn = copyBtn;
   filePreviewCtrl.openOriginalLink = openOriginalLink;
   filePreviewCtrl.closeBtn = closeBtn;
@@ -2493,12 +3159,51 @@ function ensureFilePreviewModalMounted(): void {
   filePreviewCtrl.noticeMetaEl = noticeMeta;
   filePreviewCtrl.noticeOriginalLink = noticeOriginalLink;
   filePreviewCtrl.noticeRetryBtn = noticeRetryBtn;
+  filePreviewCtrl.markdownViewportEl = markdownViewport;
+  filePreviewCtrl.markdownInnerEl = markdownInner;
   filePreviewCtrl.viewportEl = viewport;
   filePreviewCtrl.spacerEl = spacer;
   filePreviewCtrl.sliceEl = slice;
 }
 
-function applyFilePreviewOutcome(item: TreeEntry, outcome: CachedPreviewOutcome): void {
+function mountSanitizedMarkdown(renderedHtml: string | null): void {
+  if (!filePreviewCtrl.markdownInnerEl || !filePreviewCtrl.markdownViewportEl) return;
+  if (!renderedHtml) {
+    filePreviewCtrl.markdownInnerEl.replaceChildren();
+    return;
+  }
+  const frag = buildSanitizedMarkdownFragment(renderedHtml);
+  // Ensure the root element carries GitHub's native .markdown-body class
+  const firstEl = frag.firstElementChild;
+  if (firstEl && firstEl.classList.contains('markdown-body')) {
+    filePreviewCtrl.markdownInnerEl.replaceChildren(frag);
+  } else {
+    const article = document.createElement('article');
+    article.className = 'markdown-body entry-content';
+    article.appendChild(frag);
+    filePreviewCtrl.markdownInnerEl.replaceChildren(article);
+  }
+  filePreviewCtrl.markdownViewportEl.scrollTop = 0;
+  filePreviewCtrl.markdownViewportEl.scrollLeft = 0;
+}
+
+function configureRawViewportMetrics(preview: ParsedModalBlob): void {
+  if (!filePreviewCtrl.viewportEl || !filePreviewCtrl.spacerEl) return;
+  const digits = Math.max(2, String(Math.max(1, preview.lineCount)).length);
+  const gutterWidth = Math.max(46, digits * 8 + 24);
+  filePreviewCtrl.viewportEl.style.setProperty('--cf-file-gutter-w', `${gutterWidth}px`);
+  filePreviewCtrl.viewportEl.style.setProperty('--cf-file-tab-size', String(preview.tabSize));
+  const totalRows = Math.max(1, preview.rawLines.length);
+  filePreviewCtrl.spacerEl.style.height = `${totalRows * CF_CODE_ROW_HEIGHT}px`;
+  filePreviewCtrl.viewportEl.scrollTop = 0;
+  filePreviewCtrl.viewportEl.scrollLeft = 0;
+}
+
+function applyFilePreviewOutcome(
+  item: TreeEntry,
+  outcome: CachedPreviewOutcome,
+  preserveViewMode = false
+): void {
   const backdrop = filePreviewCtrl.backdropEl;
   if (!backdrop) return;
 
@@ -2509,44 +3214,29 @@ function applyFilePreviewOutcome(item: TreeEntry, outcome: CachedPreviewOutcome)
     filePreviewCtrl.renderedEnd = -1;
 
     backdrop.setAttribute('data-cf-preview-mode', preview.mode);
-    const metaParts: string[] = [];
-    if (preview.mode === 'highlighted' && preview.language) {
-      metaParts.push(preview.language);
-    } else if (preview.mode === 'plaintext') {
-      metaParts.push(preview.language && preview.language !== 'Text' ? `${preview.language} (Plaintext)` : 'Plaintext');
-    }
-    metaParts.push(`${preview.lineCount.toLocaleString()} ${preview.lineCount === 1 ? 'line' : 'lines'}`);
-    if (preview.formattedSize) metaParts.push(preview.formattedSize);
-    metaParts.push(preview.mode === 'highlighted' ? 'GitHub syntax' : 'Striped plaintext');
-
-    if (filePreviewCtrl.metaEl) {
-      filePreviewCtrl.metaEl.textContent = metaParts.join(' · ');
-    }
     if (filePreviewCtrl.copyBtn) {
       filePreviewCtrl.copyBtn.textContent = 'Copy';
     }
-    if (filePreviewCtrl.viewportEl && filePreviewCtrl.spacerEl) {
-      const digits = Math.max(2, String(Math.max(1, preview.lineCount)).length);
-      const gutterWidth = Math.max(46, digits * 8 + 24);
-      filePreviewCtrl.viewportEl.style.setProperty('--cf-file-gutter-w', `${gutterWidth}px`);
-      filePreviewCtrl.viewportEl.style.setProperty('--cf-file-tab-size', String(preview.tabSize));
-      const totalRows = Math.max(1, preview.rawLines.length);
-      filePreviewCtrl.spacerEl.style.height = `${totalRows * CF_CODE_ROW_HEIGHT}px`;
-      filePreviewCtrl.viewportEl.scrollTop = 0;
-      filePreviewCtrl.viewportEl.scrollLeft = 0;
+    configureRawViewportMetrics(preview);
+    setFilePreviewRawLoadState('ready');
+    if (!preserveViewMode || !filePreviewCtrl.markdownInnerEl?.childNodes.length) {
+      mountSanitizedMarkdown(preview.renderedHtml);
     }
 
+    const nextView: FilePreviewViewMode = preserveViewMode
+      ? filePreviewCtrl.viewMode
+      : preview.renderedHtml
+        ? 'rendered'
+        : 'raw';
     setFilePreviewModalState('ready');
-    renderVirtualFileSlice(true);
-    requestAnimationFrame(() => renderVirtualFileSlice(false));
-    if (filePreviewCtrl.viewportEl) {
-      filePreviewCtrl.viewportEl.focus();
-    }
+    setFilePreviewViewMode(nextView);
     return;
   }
 
   filePreviewCtrl.preview = null;
   backdrop.setAttribute('data-cf-preview-mode', 'plaintext');
+  setFilePreviewRawLoadState('idle');
+  setFilePreviewViewMode('raw');
 
   if (outcome.kind === 'too_large') {
     if (filePreviewCtrl.metaEl) {
@@ -2671,13 +3361,52 @@ async function openFilePreviewModal(
     return;
   }
 
-  if (filePreviewCtrl.metaEl) {
-    filePreviewCtrl.metaEl.textContent = 'Loading preview…';
+  // Fast path: reuse the already-rendered README on the current GitHub repo front page immediately
+  const onPageReadmeHtml = findOnPageRenderedReadme(item);
+  const openedFromPageDom = Boolean(onPageReadmeHtml);
+
+  if (onPageReadmeHtml) {
+    const initialPagePreview: ParsedModalBlob = {
+      filename: item.name,
+      language: 'Markdown',
+      byteSize: null,
+      formattedSize: null,
+      lineCount: 0,
+      tabSize: 4,
+      rawBlobUrl: null,
+      rawLines: [],
+      stylingDirectives: null,
+      colorizedLines: null,
+      mode: 'plaintext',
+      isMarkdown: true,
+      renderedHtml: onPageReadmeHtml,
+      renderedSource: 'page_dom',
+      isLarge: false,
+      isTruncated: false,
+      isBinary: false,
+      isImage: false,
+    };
+    filePreviewCtrl.preview = initialPagePreview;
+    filePreviewCtrl.backdropEl.setAttribute('data-cf-preview-mode', 'plaintext');
+    if (filePreviewCtrl.loadingTextEl) {
+      filePreviewCtrl.loadingTextEl.textContent = `Loading raw text for ${item.name}…`;
+    }
+    mountSanitizedMarkdown(onPageReadmeHtml);
+    setFilePreviewRawLoadState('loading');
+    setFilePreviewModalState('ready');
+    setFilePreviewViewMode('rendered');
+  } else {
+    filePreviewCtrl.preview = null;
+    if (filePreviewCtrl.metaEl) {
+      filePreviewCtrl.metaEl.textContent = 'Loading preview…';
+    }
+    if (filePreviewCtrl.loadingTextEl) {
+      filePreviewCtrl.loadingTextEl.textContent = `Loading ${item.name}…`;
+    }
+    setFilePreviewRawLoadState('loading');
+    setFilePreviewViewMode('raw');
+    setFilePreviewModalState('loading');
   }
-  if (filePreviewCtrl.loadingTextEl) {
-    filePreviewCtrl.loadingTextEl.textContent = `Loading ${item.name}…`;
-  }
-  setFilePreviewModalState('loading');
 
   const controller = new AbortController();
   filePreviewCtrl.abortController = controller;
@@ -2690,6 +3419,19 @@ async function openFilePreviewModal(
     if (reqId !== filePreviewCtrl.requestId) return;
 
     if (res.status === 413) {
+      if (openedFromPageDom) {
+        if (filePreviewCtrl.noticeTitleEl) {
+          filePreviewCtrl.noticeTitleEl.textContent = 'Raw text exceeds quick-preview limit';
+        }
+        if (filePreviewCtrl.noticeDescEl) {
+          filePreviewCtrl.noticeDescEl.textContent = `Raw source exceeds the ${formatPreviewBytes(CF_MAX_PREVIEW_BYTES)} quick-preview limit. Switch back to Rendered or open directly on GitHub.`;
+        }
+        if (filePreviewCtrl.noticeMetaEl) {
+          filePreviewCtrl.noticeMetaEl.textContent = item.path;
+        }
+        setFilePreviewRawLoadState('error');
+        return;
+      }
       const outcome: CachedPreviewOutcome = {
         kind: 'too_large',
         reason: `This file exceeds the ${formatPreviewBytes(CF_MAX_PREVIEW_BYTES)} quick-preview limit. Open it directly on GitHub for the full view.`,
@@ -2709,6 +3451,10 @@ async function openFilePreviewModal(
     if (reqId !== filePreviewCtrl.requestId) return;
 
     if (!readResult.ok) {
+      if (openedFromPageDom) {
+        setFilePreviewRawLoadState('error');
+        return;
+      }
       const outcome: CachedPreviewOutcome = {
         kind: 'too_large',
         reason: `This file response exceeded the ${formatPreviewBytes(CF_MAX_PREVIEW_BYTES)} quick-preview safety threshold.`,
@@ -2757,6 +3503,9 @@ async function openFilePreviewModal(
         stylingDirectives: null,
         colorizedLines: null,
         mode: 'plaintext',
+        isMarkdown: isMarkdownPreviewFile(item.name, null),
+        renderedHtml: null,
+        renderedSource: null,
         isLarge: false,
         isTruncated: false,
         isBinary: hasBinaryCharacters(rawLines),
@@ -2766,6 +3515,16 @@ async function openFilePreviewModal(
 
     if (!parsed) {
       throw new Error('Could not parse file contents from GitHub response.');
+    }
+
+    // Preserve the on-page rendered README DOM when we opened instantaneously from it
+    if (openedFromPageDom && onPageReadmeHtml) {
+      parsed = {
+        ...parsed,
+        isMarkdown: true,
+        renderedHtml: onPageReadmeHtml,
+        renderedSource: 'page_dom',
+      };
     }
 
     let outcome: CachedPreviewOutcome;
@@ -2795,16 +3554,15 @@ async function openFilePreviewModal(
     }
 
     cachePreviewOutcome(item.url, outcome);
-    applyFilePreviewOutcome(item, outcome);
+    applyFilePreviewOutcome(item, outcome, openedFromPageDom);
   } catch (err) {
     if (reqId !== filePreviewCtrl.requestId) return;
     if (err instanceof DOMException && err.name === 'AbortError') return;
     const msg = err instanceof Error ? err.message : 'Unable to load file preview.';
-    if (filePreviewCtrl.metaEl) {
-      filePreviewCtrl.metaEl.textContent = 'Preview unavailable';
-    }
     if (filePreviewCtrl.noticeTitleEl) {
-      filePreviewCtrl.noticeTitleEl.textContent = 'Could not load file preview';
+      filePreviewCtrl.noticeTitleEl.textContent = openedFromPageDom
+        ? 'Could not load raw source text'
+        : 'Could not load file preview';
     }
     if (filePreviewCtrl.noticeDescEl) {
       filePreviewCtrl.noticeDescEl.textContent = msg;
@@ -2812,7 +3570,15 @@ async function openFilePreviewModal(
     if (filePreviewCtrl.noticeMetaEl) {
       filePreviewCtrl.noticeMetaEl.textContent = item.path;
     }
-    setFilePreviewModalState('error');
+    if (openedFromPageDom) {
+      setFilePreviewRawLoadState('error');
+    } else {
+      if (filePreviewCtrl.metaEl) {
+        filePreviewCtrl.metaEl.textContent = 'Preview unavailable';
+      }
+      setFilePreviewRawLoadState('error');
+      setFilePreviewModalState('error');
+    }
   } finally {
     if (filePreviewCtrl.abortController === controller) {
       filePreviewCtrl.abortController = null;
@@ -2881,7 +3647,10 @@ function createMillerColumnsElement(
     const rootBtn = document.createElement('button');
     rootBtn.type = 'button';
     rootBtn.className = 'cf-miller-btn';
-    rootBtn.textContent = `${repoCtx.repo} (${repoCtx.branch})`;
+    rootBtn.appendChild(createGitHubOcticon('repo', 13));
+    const rootLabel = document.createElement('span');
+    rootLabel.textContent = `${repoCtx.repo} (${repoCtx.branch})`;
+    rootBtn.appendChild(rootLabel);
     rootBtn.addEventListener('click', () => {
       selectedDirs = [];
       renderColumns();
@@ -2958,10 +3727,10 @@ function createMillerColumnsElement(
       if (slot.url) {
         const openFolderLink = document.createElement('a');
         openFolderLink.href = slot.url;
-        openFolderLink.textContent = '↗';
+        openFolderLink.className = 'cf-miller-open-link';
         openFolderLink.title = `Open ${slot.label} page on GitHub`;
-        openFolderLink.style.color = 'inherit';
-        openFolderLink.style.textDecoration = 'none';
+        openFolderLink.setAttribute('aria-label', `Open ${slot.label} page on GitHub`);
+        openFolderLink.appendChild(createGitHubOcticon('link_external', 12));
         rightHeader.appendChild(openFolderLink);
       }
 
@@ -3005,10 +3774,18 @@ function createMillerColumnsElement(
 
         const left = document.createElement('span');
         left.className = 'cf-miller-item-label';
-        left.textContent = `${item.type === 'dir' ? '📁' : '📄'} ${item.name}`;
+        const iconKind = resolveFileBrowserIconKind(item, isSelected);
+        left.appendChild(createGitHubOcticon(iconKind, 16));
+        const nameSpan = document.createElement('span');
+        nameSpan.className = 'cf-miller-item-name';
+        nameSpan.textContent = item.name;
+        left.appendChild(nameSpan);
 
         const right = document.createElement('span');
-        right.textContent = item.type === 'dir' ? '›' : '';
+        right.className = 'cf-miller-chevron-wrap';
+        if (item.type === 'dir') {
+          right.appendChild(createGitHubOcticon('chevron_right', 14));
+        }
 
         btn.appendChild(left);
         btn.appendChild(right);
@@ -3063,6 +3840,15 @@ function createMillerColumnsElement(
   };
 }
 
+function setSidebarMillerButtonContent(btn: HTMLButtonElement, active: boolean): void {
+  btn.setAttribute('data-active', String(active));
+  btn.replaceChildren();
+  btn.appendChild(createGitHubOcticon(active ? 'directory_open' : 'directory', 14));
+  const label = document.createElement('span');
+  label.textContent = active ? 'Exit Root Miller Columns' : 'View from Root (Miller Columns)';
+  btn.appendChild(label);
+}
+
 /**
  * Closes any active Miller Columns view inside a tree view and restores the native directory view.
  */
@@ -3077,8 +3863,7 @@ function closeTreeViewMillerColumns(): void {
     '[data-testid="cf-sidebar-root-miller-btn"]'
   );
   if (sidebarBtn) {
-    sidebarBtn.setAttribute('data-active', 'false');
-    sidebarBtn.textContent = 'View from Root (Miller Columns)';
+    setSidebarMillerButtonContent(sidebarBtn, false);
   }
 }
 
@@ -3120,8 +3905,7 @@ async function openTreeViewMillerColumnsFromRoot(): Promise<void> {
     '[data-testid="cf-sidebar-root-miller-btn"]'
   );
   if (sidebarBtn) {
-    sidebarBtn.setAttribute('data-active', 'true');
-    sidebarBtn.textContent = 'Exit Root Miller Columns';
+    setSidebarMillerButtonContent(sidebarBtn, true);
   }
 
   const encodedBranch = meta.branch.split('/').map(encodeURIComponent).join('/');
@@ -3181,8 +3965,7 @@ function ensureSidebarRootMillerButton(): void {
   btn.type = 'button';
   btn.className = 'cf-sidebar-root-miller-btn';
   btn.setAttribute('data-testid', 'cf-sidebar-root-miller-btn');
-  btn.setAttribute('data-active', 'false');
-  btn.textContent = 'View from Root (Miller Columns)';
+  setSidebarMillerButtonContent(btn, false);
   btn.addEventListener('click', () => {
     openTreeViewMillerColumnsFromRoot();
   });

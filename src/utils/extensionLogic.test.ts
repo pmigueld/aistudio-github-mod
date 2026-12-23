@@ -722,18 +722,40 @@ test('generated content.js executes cleanly at document_start without throwing r
   assert.ok(
     stylesCss.includes('.cf-file-modal-backdrop') &&
       stylesCss.includes('.cf-file-modal-viewport') &&
+      stylesCss.includes('.cf-file-modal-markdown-viewport') &&
+      stylesCss.includes('.cf-file-modal-view-toggle') &&
       stylesCss.includes('data-row-parity="even"'),
-    'generated styles.css must include virtualized file preview modal and striped plaintext rules'
+    'generated styles.css must include virtualized file preview modal, rendered Markdown viewport, segmented toggle, and striped plaintext rules'
   );
   assert.ok(
     contentJs.includes('openFilePreviewModal') &&
       contentJs.includes('renderVirtualFileSlice') &&
+      contentJs.includes('findOnPageRenderedReadme') &&
+      contentJs.includes('buildSanitizedMarkdownFragment') &&
+      contentJs.includes('setFilePreviewViewMode') &&
       contentJs.includes('CF_MAX_PREVIEW_BYTES'),
-    'generated content.js must include virtualized file preview modal controller and size cap'
+    'generated content.js must include virtualized file preview modal controller, on-page README reuse, DOM Markdown sanitizer, and Rendered/Raw toggle'
+  );
+  assert.ok(
+    !contentJs.includes('📁') && !contentJs.includes('📄'),
+    'generated content.js must not use emoji folder/file icons in the file browser'
+  );
+  assert.ok(
+    contentJs.includes('createGitHubOcticon') &&
+      contentJs.includes('octicon-file-directory-fill') &&
+      contentJs.includes('octicon-file-directory-open-fill') &&
+      contentJs.includes('octicon-file-submodule') &&
+      contentJs.includes('octicon-file-symlink-file') &&
+      contentJs.includes('octicon-chevron-right') &&
+      contentJs.includes('octicon-link-external') &&
+      contentJs.includes('data-cf-icon-source'),
+    'generated content.js must reuse GitHub Octicons with canonical fallbacks and explicit source tagging'
+  );
+  assert.ok(
+    stylesCss.includes('.cf-miller-icon') &&
+      stylesCss.includes('.cf-miller-item-name') &&
+      stylesCss.includes('.cf-miller-chevron') &&
+      stylesCss.includes('.cf-miller-open-link'),
+    'generated styles.css must style GitHub Octicon file browser icons, truncation, chevron, and external link'
   );
 });
-
-
-
-
-

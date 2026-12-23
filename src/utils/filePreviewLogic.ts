@@ -23,6 +23,9 @@ export const DEFAULT_VIRTUAL_OVERSCAN = 24;
 export const MAX_PREVIEW_CACHE_ENTRIES = 12;
 
 export type FilePreviewRenderMode = 'highlighted' | 'plaintext';
+export type FilePreviewViewMode = 'rendered' | 'raw';
+export type RenderedMarkdownSource = 'page_dom' | 'github_richtext';
+export type RawLoadState = 'idle' | 'loading' | 'ready' | 'error';
 export type FilePreviewStateName =
   | 'closed'
   | 'loading'
@@ -64,6 +67,9 @@ export interface ParsedBlobPreview {
   stylingDirectives: RawStylingDirective[][] | null;
   colorizedLines: string[] | null;
   mode: FilePreviewRenderMode;
+  isMarkdown: boolean;
+  renderedHtml: string | null;
+  renderedSource: RenderedMarkdownSource | null;
   isLarge: boolean;
   isTruncated: boolean;
   isBinary: boolean;
@@ -104,6 +110,287 @@ export interface VirtualWindowResult {
 }
 
 const SAFE_PL_CLASS_RE = /^pl-[a-z0-9-]+(?:\s+pl-[a-z0-9-]+)*$/i;
+const MARKDOWN_FILENAME_RE = /\.(?:md|markdown|mdown|mkd|mkdn|mkdown|mdx)$/i;
+const ROOT_README_PATH_RE = /^readme(?:\.(?:md|markdown|mdown|mkd|mkdn|mkdown|mdx))?$/i;
+
+/**
+ * Determines whether a file is Markdown based on GitHub's reported language or file extension.
+ */
+export function isMarkdownFile(filename: string, language?: string | null): boolean {
+  if (typeof language === 'string' && /^markdown$/i.test(language.trim())) {
+    return true;
+  }
+  return typeof filename === 'string' && MARKDOWN_FILENAME_RE.test(filename.trim());
+}
+
+/**
+ * Determines whether a repo path refers to a root-level README Markdown file
+ * that may already be rendered on the current GitHub repository front page.
+ */
+export function isRootReadmePath(path: string): boolean {
+  if (typeof path !== 'string') return false;
+  const trimmed = path.trim().replace(/^\/+/, '');
+  if (!trimmed || trimmed.includes('/')) return false;
+  return ROOT_README_PATH_RE.test(trimmed);
+}
+
+const SAFE_DATA_IMAGE_RE = /^data:image\/(?:png|jpeg|jpg|gif|webp);base64,[a-z0-9+/=\s]+$/i;
+const URL_CONTROL_CHARS_RE = /[\u0000-\u001f\u007f]+/g;
+
+/**
+ * Strictly validates URLs inside rendered Markdown HTML (`href` and `src`).
+ * Rejects `javascript:`, `vbscript:`, `data:text/html`, `data:image/svg+xml`, and protocol-relative URLs.
+ */
+export function sanitizeMarkdownUrl(rawUrl: unknown, kind: 'href' | 'src'): string | null {
+  if (typeof rawUrl !== 'string') return null;
+  const cleaned = rawUrl.replace(URL_CONTROL_CHARS_RE, '').trim();
+  if (!cleaned) return null;
+
+  // Reject protocol-relative URLs (//evil.com)
+  if (cleaned.startsWith('//')) return null;
+
+  // Allow safe in-document anchors and relative paths
+  if (
+    cleaned.startsWith('#') ||
+    cleaned.startsWith('/') ||
+    cleaned.startsWith('./') ||
+    cleaned.startsWith('../') ||
+    cleaned.startsWith('?')
+  ) {
+    return cleaned;
+  }
+
+  // Allow safe raster data URIs for images only (never SVG or HTML)
+  if (kind === 'src' && SAFE_DATA_IMAGE_RE.test(cleaned)) {
+    return cleaned;
+  }
+
+  // Check explicit scheme; if no scheme is present (plain relative path like "docs/guide.md"), allow it
+  const schemeMatch = cleaned.match(/^([a-zA-Z][a-zA-Z0-9+.-]*):/);
+  if (!schemeMatch) {
+    return cleaned;
+  }
+
+  const scheme = schemeMatch[1].toLowerCase();
+  if (scheme === 'https' || scheme === 'http') {
+    return cleaned;
+  }
+  if (kind === 'href' && scheme === 'mailto') {
+    return cleaned;
+  }
+  return null;
+}
+
+const SAFE_MD_TAGS = new Set([
+  'article', 'section', 'div', 'span', 'p', 'br', 'hr',
+  'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
+  'a', 'strong', 'b', 'em', 'i', 'del', 's', 'ins', 'mark', 'small', 'sub', 'sup', 'kbd', 'abbr', 'q', 'cite',
+  'ul', 'ol', 'li', 'dl', 'dt', 'dd',
+  'blockquote', 'pre', 'code', 'var', 'samp',
+  'table', 'thead', 'tbody', 'tfoot', 'tr', 'th', 'td', 'caption', 'colgroup', 'col',
+  'details', 'summary',
+  'img', 'picture', 'source', 'figure', 'figcaption',
+  'input',
+  'svg', 'g', 'path', 'circle', 'rect', 'line', 'polyline', 'polygon', 'title',
+]);
+
+const DROP_SUBTREE_TAGS = new Set([
+  'script', 'style', 'iframe', 'object', 'embed', 'applet', 'form', 'textarea',
+  'select', 'option', 'button', 'meta', 'link', 'base', 'template', 'noscript',
+  'foreignobject', 'math',
+]);
+
+const VOID_MD_TAGS = new Set(['br', 'hr', 'img', 'source', 'col', 'input', 'path', 'circle', 'rect', 'line', 'polyline', 'polygon']);
+
+const SAFE_MD_ATTRS = new Set([
+  'class', 'id', 'dir', 'lang', 'title', 'alt', 'align', 'valign',
+  'width', 'height', 'colspan', 'rowspan', 'scope', 'start', 'reversed',
+  'open', 'role', 'aria-label', 'aria-hidden', 'aria-labelledby', 'itemprop',
+  'tabindex', 'href', 'src', 'srcset', 'media', 'type', 'checked', 'disabled',
+  'viewbox', 'd', 'fill', 'fill-rule', 'clip-rule', 'stroke', 'stroke-width',
+  'cx', 'cy', 'r', 'x', 'y', 'rx', 'ry', 'x1', 'y1', 'x2', 'y2', 'points',
+  'rel', 'target', 'loading', 'decoding',
+]);
+
+function escapeHtmlAttr(val: string): string {
+  return val
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+/**
+ * Pure, runtime-agnostic strict allowlist sanitizer for GitHub's rendered Markdown HTML (`richText`).
+ * Strips scripts, styles, iframes, forms, event handlers, `style` attributes, and dangerous URL schemes.
+ * Works identically in Bun/Node tests and browsers without external dependencies.
+ */
+export function sanitizeRenderedMarkdownHtml(rawHtml: string): string {
+  if (!rawHtml || typeof rawHtml !== 'string') return '';
+
+  const out: string[] = [];
+  const len = rawHtml.length;
+  let pos = 0;
+  let dropDepth = 0;
+  let dropTagName = '';
+
+  const attrRe = /([a-zA-Z_:][a-zA-Z0-9_.:-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+
+  while (pos < len) {
+    const lt = rawHtml.indexOf('<', pos);
+    if (lt === -1) {
+      if (dropDepth === 0) out.push(rawHtml.slice(pos));
+      break;
+    }
+    if (lt > pos && dropDepth === 0) {
+      out.push(rawHtml.slice(pos, lt));
+    }
+
+    // HTML comments are stripped completely
+    if (rawHtml.startsWith('<!--', lt)) {
+      const commentEnd = rawHtml.indexOf('-->', lt + 4);
+      pos = commentEnd === -1 ? len : commentEnd + 3;
+      continue;
+    }
+
+    const gt = rawHtml.indexOf('>', lt + 1);
+    if (gt === -1) {
+      break;
+    }
+
+    const rawTag = rawHtml.slice(lt + 1, gt).trim();
+    pos = gt + 1;
+    if (!rawTag) continue;
+
+    const isClosing = rawTag.startsWith('/');
+    const isSelfClosing = !isClosing && rawTag.endsWith('/');
+    const cleanBody = rawTag.replace(/^\/+/, '').replace(/\/+$/, '').trim();
+    const spaceIdx = cleanBody.search(/[\s/]/);
+    const tagName = (spaceIdx === -1 ? cleanBody : cleanBody.slice(0, spaceIdx)).toLowerCase();
+    const attrSlice = spaceIdx === -1 ? '' : cleanBody.slice(spaceIdx + 1);
+
+    if (!/^[a-z][a-z0-9-]*$/.test(tagName)) continue;
+
+    if (dropDepth > 0) {
+      if (tagName === dropTagName) {
+        if (isClosing) {
+          dropDepth--;
+          if (dropDepth === 0) dropTagName = '';
+        } else if (!isSelfClosing) {
+          dropDepth++;
+        }
+      }
+      continue;
+    }
+
+    if (DROP_SUBTREE_TAGS.has(tagName)) {
+      if (!isClosing && !isSelfClosing) {
+        dropDepth = 1;
+        dropTagName = tagName;
+      }
+      continue;
+    }
+
+    if (!SAFE_MD_TAGS.has(tagName)) {
+      // Unwrap unknown non-dangerous tags (keep inner text, drop tag wrapper)
+      continue;
+    }
+
+    if (isClosing) {
+      if (!VOID_MD_TAGS.has(tagName)) {
+        out.push(`</${tagName}>`);
+      }
+      continue;
+    }
+
+    const sanitizedAttrs: string[] = [];
+    let inputTypeIsCheckbox = false;
+    let isExternalLink = false;
+    let hasHref = false;
+
+    attrRe.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = attrRe.exec(attrSlice)) !== null) {
+      const attrNameRaw = m[1];
+      const attrLower = attrNameRaw.toLowerCase();
+      const rawVal = m[2] ?? m[3] ?? m[4] ?? '';
+
+      if (attrLower.startsWith('on')) continue;
+      if (!SAFE_MD_ATTRS.has(attrLower)) continue;
+
+      if (tagName === 'input') {
+        if (attrLower === 'type') {
+          if (rawVal.trim().toLowerCase() === 'checkbox') {
+            inputTypeIsCheckbox = true;
+            sanitizedAttrs.push('type="checkbox"');
+          }
+        } else if (attrLower === 'checked') {
+          sanitizedAttrs.push('checked=""');
+        } else if (attrLower === 'class') {
+          sanitizedAttrs.push(`class="${escapeHtmlAttr(rawVal)}"`);
+        }
+        continue;
+      }
+
+      if (attrLower === 'href') {
+        const safeHref = sanitizeMarkdownUrl(rawVal, 'href');
+        if (!safeHref) continue;
+        hasHref = true;
+        if (/^https?:\/\//i.test(safeHref)) isExternalLink = true;
+        sanitizedAttrs.push(`href="${escapeHtmlAttr(safeHref)}"`);
+        continue;
+      }
+
+      if (attrLower === 'src') {
+        const safeSrc = sanitizeMarkdownUrl(rawVal, 'src');
+        if (!safeSrc) continue;
+        sanitizedAttrs.push(`src="${escapeHtmlAttr(safeSrc)}"`);
+        continue;
+      }
+
+      if (attrLower === 'srcset') {
+        const parts = rawVal
+          .split(',')
+          .map((p) => p.trim())
+          .filter(Boolean)
+          .map((part) => {
+            const [u, ...rest] = part.split(/\s+/);
+            const safeU = sanitizeMarkdownUrl(u, 'src');
+            return safeU ? [safeU, ...rest].join(' ') : null;
+          })
+          .filter((v): v is string => Boolean(v));
+        if (parts.length > 0) {
+          sanitizedAttrs.push(`srcset="${escapeHtmlAttr(parts.join(', '))}"`);
+        }
+        continue;
+      }
+
+      if (attrLower === 'target' || attrLower === 'rel') {
+        // Controlled explicitly below for links
+        continue;
+      }
+
+      const outName = attrLower === 'viewbox' ? 'viewBox' : attrLower;
+      sanitizedAttrs.push(`${outName}="${escapeHtmlAttr(rawVal)}"`);
+    }
+
+    if (tagName === 'input') {
+      if (!inputTypeIsCheckbox) continue;
+      sanitizedAttrs.push('disabled=""');
+    }
+
+    if (tagName === 'a' && hasHref && isExternalLink) {
+      sanitizedAttrs.push('target="_blank"');
+      sanitizedAttrs.push('rel="noopener noreferrer"');
+    }
+
+    const attrStr = sanitizedAttrs.length > 0 ? ' ' + sanitizedAttrs.join(' ') : '';
+    const closeSlash = isSelfClosing && !VOID_MD_TAGS.has(tagName) ? ' /' : '';
+    out.push(`<${tagName}${attrStr}${closeSlash}>`);
+  }
+
+  return out.join('');
+}
 
 /**
  * Formats byte counts into concise human-readable units.
@@ -614,6 +901,25 @@ export function parseGitHubBlobPayload(
       ? blobMeta.displayName.trim()
       : fallbackFilename;
 
+  const blobRoute =
+    payload.codeViewBlobRoute && typeof payload.codeViewBlobRoute === 'object'
+      ? (payload.codeViewBlobRoute as Record<string, unknown>)
+      : null;
+
+  const rawRichText =
+    typeof blobRoute?.richText === 'string' && blobRoute.richText.trim()
+      ? blobRoute.richText.trim()
+      : typeof layoutRoute?.richText === 'string' && layoutRoute.richText.trim()
+        ? layoutRoute.richText.trim()
+        : typeof blobMeta?.richText === 'string' && blobMeta.richText.trim()
+          ? blobMeta.richText.trim()
+          : null;
+
+  const isMarkdown = isMarkdownFile(filename, language);
+  const sanitizedRichText =
+    isMarkdown && rawRichText ? sanitizeRenderedMarkdownHtml(rawRichText) : null;
+  const renderedHtml = sanitizedRichText && sanitizedRichText.trim() ? sanitizedRichText : null;
+
   const mode: FilePreviewRenderMode =
     hasEffectiveSyntaxHighlighting(stylingDirectives) || hasEffectiveColorizedLines(colorizedLines)
       ? 'highlighted'
@@ -631,6 +937,9 @@ export function parseGitHubBlobPayload(
     stylingDirectives,
     colorizedLines,
     mode,
+    isMarkdown,
+    renderedHtml,
+    renderedSource: renderedHtml ? 'github_richtext' : null,
     isLarge,
     isTruncated,
     isBinary,
@@ -662,6 +971,9 @@ export function buildPlaintextBlobPreview(
     stylingDirectives: null,
     colorizedLines: null,
     mode: 'plaintext',
+    isMarkdown: isMarkdownFile(filename, null),
+    renderedHtml: null,
+    renderedSource: null,
     isLarge: false,
     isTruncated: false,
     isBinary,
@@ -744,6 +1056,8 @@ export interface FilePreviewMachineContext {
   requestId: number;
   target: FilePreviewTarget | null;
   preview: ParsedBlobPreview | null;
+  viewMode: FilePreviewViewMode;
+  rawLoadState: RawLoadState;
   reason: string | null;
   byteSize: number | null;
   lineCount: number;
@@ -753,7 +1067,10 @@ export interface FilePreviewMachineContext {
 
 export type FilePreviewMachineEvent =
   | { type: 'OPEN_FILE'; target: FilePreviewTarget }
+  | { type: 'OPEN_FROM_PAGE_DOM'; target: FilePreviewTarget; preview: ParsedBlobPreview }
   | { type: 'LOAD_SUCCESS'; requestId: number; preview: ParsedBlobPreview }
+  | { type: 'RAW_HYDRATED'; requestId: number; preview: ParsedBlobPreview }
+  | { type: 'RAW_HYDRATE_FAILED'; requestId: number; message: string }
   | {
       type: 'LOAD_TOO_LARGE';
       requestId: number;
@@ -769,6 +1086,8 @@ export type FilePreviewMachineEvent =
       isImage: boolean;
     }
   | { type: 'LOAD_ERROR'; requestId: number; message: string }
+  | { type: 'SET_VIEW_MODE'; viewMode: FilePreviewViewMode }
+  | { type: 'TOGGLE_VIEW_MODE' }
   | { type: 'SET_COPY_STATUS'; status: CopyStatus }
   | { type: 'RETRY' }
   | { type: 'CLOSE' };
@@ -782,6 +1101,14 @@ export const filePreviewMachine = setup({
     isCurrentRequest: ({ context, event }) =>
       'requestId' in event && event.requestId === context.requestId,
     hasTarget: ({ context }) => context.target !== null,
+    canRenderMarkdown: ({ context }) => Boolean(context.preview?.renderedHtml),
+    canApplyViewMode: ({ context, event }) => {
+      if (event.type !== 'SET_VIEW_MODE') return false;
+      if (event.viewMode === 'rendered') {
+        return Boolean(context.preview?.renderedHtml);
+      }
+      return true;
+    },
   },
   actions: {
     beginOpenFile: assign(({ context, event }) => {
@@ -790,6 +1117,8 @@ export const filePreviewMachine = setup({
         requestId: context.requestId + 1,
         target: event.target,
         preview: null,
+        viewMode: 'raw' as FilePreviewViewMode,
+        rawLoadState: 'loading' as RawLoadState,
         reason: null,
         byteSize: null,
         lineCount: 0,
@@ -797,16 +1126,15 @@ export const filePreviewMachine = setup({
         copyStatus: 'idle' as CopyStatus,
       };
     }),
-    beginRetry: assign(({ context }) => ({
-      requestId: context.requestId + 1,
-      preview: null,
-      reason: null,
-      copyStatus: 'idle' as CopyStatus,
-    })),
-    storePreview: assign(({ event }) => {
-      if (event.type !== 'LOAD_SUCCESS') return {};
+    openFromPageDom: assign(({ context, event }) => {
+      if (event.type !== 'OPEN_FROM_PAGE_DOM') return {};
+      const hasRendered = Boolean(event.preview.renderedHtml);
       return {
+        requestId: context.requestId + 1,
+        target: event.target,
         preview: event.preview,
+        viewMode: (hasRendered ? 'rendered' : 'raw') as FilePreviewViewMode,
+        rawLoadState: 'loading' as RawLoadState,
         reason: null,
         byteSize: event.preview.byteSize,
         lineCount: event.preview.lineCount,
@@ -814,10 +1142,64 @@ export const filePreviewMachine = setup({
         copyStatus: 'idle' as CopyStatus,
       };
     }),
+    beginRetry: assign(({ context }) => ({
+      requestId: context.requestId + 1,
+      preview: null,
+      viewMode: 'raw' as FilePreviewViewMode,
+      rawLoadState: 'loading' as RawLoadState,
+      reason: null,
+      copyStatus: 'idle' as CopyStatus,
+    })),
+    storePreview: assign(({ event }) => {
+      if (event.type !== 'LOAD_SUCCESS') return {};
+      const defaultView: FilePreviewViewMode = event.preview.renderedHtml ? 'rendered' : 'raw';
+      return {
+        preview: event.preview,
+        viewMode: defaultView,
+        rawLoadState: 'ready' as RawLoadState,
+        reason: null,
+        byteSize: event.preview.byteSize,
+        lineCount: event.preview.lineCount,
+        isImage: false,
+        copyStatus: 'idle' as CopyStatus,
+      };
+    }),
+    mergeHydratedRaw: assign(({ context, event }) => {
+      if (event.type !== 'RAW_HYDRATED') return {};
+      const existingRenderedHtml = context.preview?.renderedHtml ?? event.preview.renderedHtml;
+      const existingRenderedSource = context.preview?.renderedSource ?? event.preview.renderedSource;
+      return {
+        preview: {
+          ...event.preview,
+          renderedHtml: existingRenderedHtml,
+          renderedSource: existingRenderedSource,
+        },
+        rawLoadState: 'ready' as RawLoadState,
+        reason: null,
+        byteSize: event.preview.byteSize,
+        lineCount: event.preview.lineCount,
+      };
+    }),
+    markRawHydrateFailed: assign(({ event }) => {
+      if (event.type !== 'RAW_HYDRATE_FAILED') return {};
+      return {
+        rawLoadState: 'error' as RawLoadState,
+        reason: event.message,
+      };
+    }),
+    setViewMode: assign(({ event }) => {
+      if (event.type !== 'SET_VIEW_MODE') return {};
+      return { viewMode: event.viewMode };
+    }),
+    toggleViewMode: assign(({ context }) => ({
+      viewMode: (context.viewMode === 'rendered' ? 'raw' : 'rendered') as FilePreviewViewMode,
+    })),
     storeTooLarge: assign(({ event }) => {
       if (event.type !== 'LOAD_TOO_LARGE') return {};
       return {
         preview: null,
+        viewMode: 'raw' as FilePreviewViewMode,
+        rawLoadState: 'idle' as RawLoadState,
         reason: event.reason,
         byteSize: event.byteSize,
         lineCount: event.lineCount,
@@ -829,6 +1211,8 @@ export const filePreviewMachine = setup({
       if (event.type !== 'LOAD_BINARY') return {};
       return {
         preview: null,
+        viewMode: 'raw' as FilePreviewViewMode,
+        rawLoadState: 'idle' as RawLoadState,
         reason: event.reason,
         byteSize: event.byteSize,
         lineCount: 0,
@@ -840,6 +1224,8 @@ export const filePreviewMachine = setup({
       if (event.type !== 'LOAD_ERROR') return {};
       return {
         preview: null,
+        viewMode: 'raw' as FilePreviewViewMode,
+        rawLoadState: 'error' as RawLoadState,
         reason: event.message,
         copyStatus: 'idle' as CopyStatus,
       };
@@ -852,6 +1238,8 @@ export const filePreviewMachine = setup({
       requestId: context.requestId + 1,
       target: null,
       preview: null,
+      viewMode: 'raw' as FilePreviewViewMode,
+      rawLoadState: 'idle' as RawLoadState,
       reason: null,
       byteSize: null,
       lineCount: 0,
@@ -866,6 +1254,8 @@ export const filePreviewMachine = setup({
     requestId: 0,
     target: null,
     preview: null,
+    viewMode: 'raw',
+    rawLoadState: 'idle',
     reason: null,
     byteSize: null,
     lineCount: 0,
@@ -876,6 +1266,10 @@ export const filePreviewMachine = setup({
     OPEN_FILE: {
       target: '.loading',
       actions: 'beginOpenFile',
+    },
+    OPEN_FROM_PAGE_DOM: {
+      target: '.ready',
+      actions: 'openFromPageDom',
     },
     CLOSE: {
       target: '.closed',
@@ -910,6 +1304,22 @@ export const filePreviewMachine = setup({
     },
     ready: {
       on: {
+        SET_VIEW_MODE: {
+          guard: 'canApplyViewMode',
+          actions: 'setViewMode',
+        },
+        TOGGLE_VIEW_MODE: {
+          guard: 'canRenderMarkdown',
+          actions: 'toggleViewMode',
+        },
+        RAW_HYDRATED: {
+          guard: 'isCurrentRequest',
+          actions: 'mergeHydratedRaw',
+        },
+        RAW_HYDRATE_FAILED: {
+          guard: 'isCurrentRequest',
+          actions: 'markRawHydrateFailed',
+        },
         SET_COPY_STATUS: {
           actions: 'setCopyStatus',
         },
