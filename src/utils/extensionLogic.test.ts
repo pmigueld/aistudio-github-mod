@@ -303,6 +303,7 @@ test('buildExtensionZipEntries includes all files referenced in manifest.json an
 
   assert.ok(fileMap.has('manifest.json'), 'manifest.json must exist in zip');
   const manifest = JSON.parse(String(fileMap.get('manifest.json')!));
+  assert.equal(manifest.version, '1.3.0', 'manifest.json version must match bumped extension version 1.3.0');
 
   // Verify Chrome Web Store description limit (<= 132 characters)
   assert.ok(
@@ -425,8 +426,12 @@ test('buildExtensionZipEntries includes all files referenced in manifest.json an
         'styles.css must include Custom User Mods style toggle rule'
       );
       assert.ok(
-        cssContent.includes('data-cf-lca-container'),
-        'styles.css must target LCA README hoisting selector'
+        cssContent.includes('data-cf-lca-container') &&
+          cssContent.includes('data-cf-has-latest-commit="true"') &&
+          cssContent.includes('display: contents !important') &&
+          cssContent.includes('data-cf-latest-commit-bar="true"') &&
+          cssContent.includes('order: -20 !important'),
+        'styles.css must target LCA README hoisting and React-safe latest-commit-bar hoisting above README'
       );
     }
     for (const jsFile of cs.js || []) {
@@ -434,8 +439,12 @@ test('buildExtensionZipEntries includes all files referenced in manifest.json an
       const jsContent = String(fileMap.get(jsFile)!);
       assert.ok(!jsContent.includes('export interface'), `${jsFile} must be compiled JS, not TS`);
       assert.ok(
-        jsContent.includes('data-cf-lca-container'),
-        'content.js must include LCA README hoisting logic'
+        jsContent.includes('data-cf-lca-container') &&
+          jsContent.includes('data-cf-has-latest-commit') &&
+          jsContent.includes('data-cf-latest-commit-bar') &&
+          jsContent.includes('data-cf-directory-content') &&
+          jsContent.includes('findVisibleFileBrowserAnchor'),
+        'content.js must include LCA README hoisting, latest-commit-bar tagging, and display:contents-safe file browser anchor lookup'
       );
       assert.ok(
         jsContent.includes('enhanceReleasesSection') &&

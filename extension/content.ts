@@ -339,6 +339,7 @@ function createGitHubOcticon(kind: GitHubFileIconKind, size = 16): SVGSVGElement
 let currentSettings: ExtensionSettings = { ...DEFAULT_SETTINGS };
 let readmeResizeObserver: ResizeObserver | null = null;
 let observedReadmeBranch: HTMLElement | null = null;
+let observedLatestCommitBar: HTMLElement | null = null;
 
 function applyRootAttributes(settings: ExtensionSettings): void {
   const root = document.documentElement;
@@ -348,10 +349,62 @@ function applyRootAttributes(settings: ExtensionSettings): void {
   });
 }
 
+function findDirectChildUnder(el: HTMLElement | null, ancestor: HTMLElement): HTMLElement | null {
+  let cur: HTMLElement | null = el;
+  while (cur && cur.parentElement && cur.parentElement !== ancestor) {
+    cur = cur.parentElement;
+  }
+  return cur && cur.parentElement === ancestor ? cur : null;
+}
+
+function findLatestCommitBarInFilesBranch(
+  filesBranch: HTMLElement,
+  directoryContent: HTMLElement | null
+): HTMLElement | null {
+  const candidates: HTMLElement[] = [];
+
+  const testIdSelectors = [
+    '[data-testid="latest-commit-details"]',
+    '[data-testid="latest-commit"]',
+    'a[href*="/commits/"]',
+  ];
+  for (const selector of testIdSelectors) {
+    const match = filesBranch.querySelector<HTMLElement>(selector);
+    if (match) candidates.push(match);
+  }
+
+  const headings = filesBranch.querySelectorAll<HTMLElement>('h2');
+  for (let i = 0; i < headings.length; i++) {
+    const text = (headings[i].textContent || '').trim().toLowerCase();
+    if (text === 'latest commit' || text === 'history') {
+      candidates.push(headings[i]);
+    }
+  }
+
+  for (const match of candidates) {
+    const directChild = findDirectChildUnder(match, filesBranch);
+    if (!directChild) continue;
+    if (directChild === directoryContent) continue;
+    if (directoryContent && (directChild.contains(directoryContent) || directoryContent.contains(directChild))) {
+      continue;
+    }
+    if (
+      directChild.classList.contains('cf-miller-wrapper') ||
+      Boolean(directChild.querySelector('table[aria-labelledby="folders-and-files"], .cf-miller-wrapper'))
+    ) {
+      continue;
+    }
+    return directChild;
+  }
+
+  return null;
+}
+
 /**
  * Finds the Lowest Common Ancestor (LCA) between the README article (`article.markdown-body`)
  * and the Folders & Files table (`#folders-and-files` or `table[aria-labelledby="folders-and-files"]`)
- * and tags their direct branches so CSS Flexbox `order: -10` hoists README to the top cleanly.
+ * and tags their direct branches plus the Latest Commit bar and Directory Content sub-branches
+ * so CSS Flexbox ordering hoists Latest Commit -> README -> File Browser with zero DOM reparenting.
  */
 function tagReadmeAndFileBranches(): void {
   const md = document.querySelector<HTMLElement>(
@@ -379,28 +432,64 @@ function tagReadmeAndFileBranches(): void {
 
   if (!lca || lca === document.body) return;
 
-  let mdBranch: HTMLElement | null = md;
-  while (mdBranch && mdBranch.parentElement !== lca) {
-    mdBranch = mdBranch.parentElement;
-  }
-
-  let foldersBranch: HTMLElement | null = folders;
-  while (foldersBranch && foldersBranch.parentElement !== lca) {
-    foldersBranch = foldersBranch.parentElement;
-  }
+  const mdBranch = findDirectChildUnder(md, lca);
+  const foldersBranch = findDirectChildUnder(folders, lca);
 
   if (mdBranch && foldersBranch && mdBranch !== foldersBranch) {
     lca.setAttribute('data-cf-lca-container', 'true');
     mdBranch.setAttribute('data-cf-readme-branch', 'true');
     foldersBranch.setAttribute('data-cf-files-branch', 'true');
 
-    if (typeof ResizeObserver !== 'undefined' && observedReadmeBranch !== mdBranch) {
+    const rawDirectoryContent = foldersBranch.querySelector<HTMLElement>(
+      '[data-testid="directory-content"], table[aria-labelledby="folders-and-files"], .cf-miller-wrapper'
+    );
+    const directoryContent = findDirectChildUnder(rawDirectoryContent, foldersBranch);
+    const latestCommitBar = findLatestCommitBarInFilesBranch(foldersBranch, directoryContent);
+
+    const canHoistLatestCommit = Boolean(
+      latestCommitBar &&
+        directoryContent &&
+        latestCommitBar !== directoryContent &&
+        !latestCommitBar.contains(mdBranch) &&
+        !latestCommitBar.contains(directoryContent) &&
+        !directoryContent.contains(latestCommitBar)
+    );
+
+    Array.from(foldersBranch.children).forEach((child) => {
+      if (!(child instanceof HTMLElement)) return;
+      if (canHoistLatestCommit && child === latestCommitBar) {
+        child.setAttribute('data-cf-latest-commit-bar', 'true');
+      } else if (child.hasAttribute('data-cf-latest-commit-bar')) {
+        child.removeAttribute('data-cf-latest-commit-bar');
+      }
+
+      if (directoryContent && child === directoryContent) {
+        child.setAttribute('data-cf-directory-content', 'true');
+      } else if (child.hasAttribute('data-cf-directory-content')) {
+        child.removeAttribute('data-cf-directory-content');
+      }
+    });
+
+    foldersBranch.setAttribute(
+      'data-cf-has-latest-commit',
+      canHoistLatestCommit ? 'true' : 'false'
+    );
+
+    if (
+      typeof ResizeObserver !== 'undefined' &&
+      (observedReadmeBranch !== mdBranch ||
+        observedLatestCommitBar !== (canHoistLatestCommit ? latestCommitBar : null))
+    ) {
       readmeResizeObserver?.disconnect();
       readmeResizeObserver = new ResizeObserver(() => {
         alignLanguagesWithFileBrowser(currentSettings);
       });
       readmeResizeObserver.observe(mdBranch);
+      if (canHoistLatestCommit && latestCommitBar) {
+        readmeResizeObserver.observe(latestCommitBar);
+      }
       observedReadmeBranch = mdBranch;
+      observedLatestCommitBar = canHoistLatestCommit ? latestCommitBar : null;
     }
   }
 }
@@ -428,19 +517,41 @@ function clearJumpFilesHighlight(): void {
   }
 }
 
-function findFilesScrollTarget(): HTMLElement | null {
+function isElementDisplayContents(el: HTMLElement): boolean {
+  try {
+    return window.getComputedStyle(el).display === 'contents';
+  } catch {
+    return false;
+  }
+}
+
+function findVisibleFileBrowserAnchor(): HTMLElement | null {
   const candidates = [
-    document.querySelector<HTMLElement>('[data-cf-files-branch="true"]'),
     document.querySelector<HTMLElement>('.cf-miller-wrapper'),
+    document.querySelector<HTMLElement>('[data-cf-directory-content="true"]'),
     document.querySelector<HTMLElement>('table[aria-labelledby="folders-and-files"]'),
+    document.querySelector<HTMLElement>('[data-cf-files-branch="true"]'),
     document.getElementById('folders-and-files'),
   ];
   for (const el of candidates) {
-    if (el && el.isConnected && el.getBoundingClientRect().height > 0) {
+    if (
+      el &&
+      el.isConnected &&
+      !isElementDisplayContents(el) &&
+      el.getBoundingClientRect().height > 0
+    ) {
       return el;
     }
   }
-  return candidates.find((el) => Boolean(el && el.isConnected)) || null;
+  return (
+    candidates.find((el) => Boolean(el && el.isConnected && !isElementDisplayContents(el))) ||
+    candidates.find((el) => Boolean(el && el.isConnected)) ||
+    null
+  );
+}
+
+function findFilesScrollTarget(): HTMLElement | null {
+  return findVisibleFileBrowserAnchor();
 }
 
 function computeClampedFilesScrollY(targetEl: HTMLElement, stickyOffset = 64): number {
@@ -747,13 +858,16 @@ function enhanceStackedLanguages(): void {
  * Aligns the sidebar Languages section horizontally beside the File Browser
  * when the README is prioritized above the File Browser on desktop two-column layouts.
  */
+function clearAllAlignedFileAnchors(): void {
+  document.querySelectorAll<HTMLElement>('[data-cf-files-aligned="true"]').forEach((el) => {
+    el.style.marginTop = '';
+    el.removeAttribute('data-cf-files-aligned');
+  });
+}
+
 function alignLanguagesWithFileBrowser(settings: ExtensionSettings): void {
   const langSection = document.querySelector<HTMLElement>('[data-cf-lang-section="true"]');
-  const filesAnchor =
-    document.querySelector<HTMLElement>('[data-cf-files-branch="true"]') ||
-    document.querySelector<HTMLElement>('.cf-miller-wrapper') ||
-    document.querySelector<HTMLElement>('table[aria-labelledby="folders-and-files"]') ||
-    document.getElementById('folders-and-files');
+  const filesAnchor = findVisibleFileBrowserAnchor();
 
   if (!langSection || !filesAnchor) return;
 
@@ -762,12 +876,16 @@ function alignLanguagesWithFileBrowser(settings: ExtensionSettings): void {
       langSection.style.marginTop = '';
       langSection.removeAttribute('data-cf-lang-aligned');
     }
-    if (filesAnchor.hasAttribute('data-cf-files-aligned')) {
-      filesAnchor.style.marginTop = '';
-      filesAnchor.removeAttribute('data-cf-files-aligned');
-    }
+    clearAllAlignedFileAnchors();
     return;
   }
+
+  document.querySelectorAll<HTMLElement>('[data-cf-files-aligned="true"]').forEach((el) => {
+    if (el !== filesAnchor) {
+      el.style.marginTop = '';
+      el.removeAttribute('data-cf-files-aligned');
+    }
+  });
 
   const currentLangMargin =
     parseFloat(window.getComputedStyle(langSection).marginTop || '0') || 0;
@@ -787,10 +905,7 @@ function alignLanguagesWithFileBrowser(settings: ExtensionSettings): void {
       langSection.style.marginTop = '';
       langSection.removeAttribute('data-cf-lang-aligned');
     }
-    if (filesAnchor.hasAttribute('data-cf-files-aligned')) {
-      filesAnchor.style.marginTop = '';
-      filesAnchor.removeAttribute('data-cf-files-aligned');
-    }
+    clearAllAlignedFileAnchors();
     return;
   }
 
@@ -799,10 +914,7 @@ function alignLanguagesWithFileBrowser(settings: ExtensionSettings): void {
   const delta = Math.round(naturalFilesTop - naturalLangTop);
 
   if (delta >= 0) {
-    if (filesAnchor.hasAttribute('data-cf-files-aligned')) {
-      filesAnchor.style.marginTop = '';
-      filesAnchor.removeAttribute('data-cf-files-aligned');
-    }
+    clearAllAlignedFileAnchors();
     if (Math.abs(currentLangMargin - delta) > 2) {
       langSection.style.marginTop = `${delta}px`;
       langSection.setAttribute('data-cf-lang-aligned', 'true');

@@ -2,10 +2,24 @@
 /* Verified against GitHub's 2025/2026 React & Primer CSS Modules DOM (e.g. github.com/mattpocock/skills) */
 
 /* 1. Move README Above File Browser via CSS Flex Order at document_start */
+/* When the Latest Commit bar is present inside the files branch, unwrap the
+   files branch via display: contents (zero DOM reparenting, 100% React-safe)
+   so the visual order becomes: Latest Commit -> README -> File Browser. */
 html[data-cf-readme-top="true"] [data-cf-lca-container="true"],
 html[data-cf-readme-top="true"] .Layout-main > div {
   display: flex !important;
   flex-direction: column !important;
+}
+
+html[data-cf-readme-top="true"] [data-cf-files-branch="true"][data-cf-has-latest-commit="true"] {
+  display: contents !important;
+}
+
+html[data-cf-readme-top="true"] [data-cf-latest-commit-bar="true"] {
+  order: -20 !important;
+  margin-top: 0 !important;
+  margin-bottom: 0 !important;
+  border-radius: 6px !important;
 }
 
 html[data-cf-readme-top="true"] [data-cf-readme-branch="true"],
@@ -18,6 +32,21 @@ html[data-cf-readme-top="true"] [data-testid="readme"] {
 
 html[data-cf-readme-top="true"] [data-cf-files-branch="true"] {
   order: 5 !important;
+}
+
+html[data-cf-readme-top="true"] [data-cf-files-branch="true"][data-cf-has-latest-commit="true"] > :not([data-cf-latest-commit-bar="true"]) {
+  order: 5 !important;
+}
+
+html[data-cf-readme-top="true"] [data-cf-directory-content="true"] .cf-miller-wrapper {
+  margin-top: 0 !important;
+}
+
+html[data-cf-readme-top="true"][data-cf-miller-columns="false"] [data-cf-files-branch="true"][data-cf-has-latest-commit="true"] [data-cf-directory-content="true"] table[aria-labelledby="folders-and-files"],
+html[data-cf-readme-top="true"][data-cf-miller-columns="false"] [data-cf-files-branch="true"][data-cf-has-latest-commit="true"] [data-cf-directory-content="true"] > div:has(> table[aria-labelledby="folders-and-files"]) {
+  border-top: 1px solid var(--borderColor-default, #30363d) !important;
+  border-top-left-radius: 6px !important;
+  border-top-right-radius: 6px !important;
 }
 
 /* Merged from Refined GitHub (tab-size): 4-space tabs in README code blocks */
