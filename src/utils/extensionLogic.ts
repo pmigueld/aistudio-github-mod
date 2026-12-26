@@ -1680,7 +1680,308 @@ html[data-cf-floating-comment="false"] .cf-floating-composer-fab {
 .cf-file-modal-viewport .pl-ms { color: var(--color-prettylights-syntax-markup-heading, #1f6feb); font-weight: 600; }
 .cf-file-modal-viewport .pl-ml { color: var(--color-prettylights-syntax-markup-list, #f2cc60); }
 .cf-file-modal-viewport .pl-mi { color: var(--color-prettylights-syntax-markup-italic, #e6edf3); font-style: italic; }
-.cf-file-modal-viewport .pl-mb { color: var(--color-prettylights-syntax-markup-bold, #e6edf3); font-weight: 600; }`);
+.cf-file-modal-viewport .pl-mb { color: var(--color-prettylights-syntax-markup-bold, #e6edf3); font-weight: 600; }
+/* Code Dropdown — Agents Tab, T3 Code Prompt Link Builder & Agent Shortcuts */
+.cf-header-code-li { position: relative; }
+.cf-code-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  width: 400px;
+  max-width: min(400px, calc(100vw - 24px));
+  background: var(--overlay-bgColor, var(--bgColor-default, #161b22));
+  color: var(--fgColor-default, #e6edf3);
+  border: 1px solid var(--borderColor-default, #30363d);
+  border-radius: 12px;
+  box-shadow: var(--shadow-floating-large, 0 8px 24px rgba(1, 4, 9, 0.55));
+  z-index: 950;
+  max-height: min(680px, calc(100vh - 120px));
+  overflow-y: auto;
+  overflow-x: hidden;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;
+  text-align: left;
+}
+.cf-code-tabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 12px 0;
+  border-bottom: 1px solid var(--borderColor-muted, #30363d);
+  background: var(--overlay-bgColor, var(--bgColor-default, #161b22));
+}
+.cf-code-tab-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px 10px;
+  border: none;
+  background: transparent;
+  color: var(--fgColor-muted, #8b949e);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.25;
+  cursor: pointer;
+  border-radius: 6px 6px 0 0;
+  transition: color 0.12s ease, background-color 0.12s ease;
+}
+.cf-code-tab-btn:hover {
+  color: var(--fgColor-default, #e6edf3);
+  background: var(--bgColor-neutral-muted, rgba(110, 118, 129, 0.12));
+}
+.cf-code-tab-btn[aria-selected="true"] {
+  color: var(--fgColor-default, #e6edf3);
+  font-weight: 600;
+}
+.cf-code-tab-btn[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: -1px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--underlineNav-borderColor-active, #f78166);
+}
+.cf-code-tab-btn:focus-visible {
+  outline: 2px solid var(--focus-outlineColor, #1f6feb);
+  outline-offset: -2px;
+}
+[data-cf-code-overlay="true"][data-cf-code-active-tab="agents"] > :not([data-cf-agents-panel="true"]):not([data-cf-code-tabs-host="true"]):not(.sentinel) {
+  display: none !important;
+}
+[data-cf-code-overlay="true"][data-cf-code-active-tab="native"] > [data-cf-agents-panel="true"] {
+  display: none !important;
+}
+[data-cf-code-overlay="true"][data-cf-code-active-tab="agents"] [data-cf-native-tabpanel-hidden="true"] {
+  display: none !important;
+}
+.cf-code-local-panel,
+.cf-code-codespaces-panel {
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.cf-code-section-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fgColor-default, #e6edf3);
+  margin: 0;
+}
+.cf-code-segmented {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--borderColor-default, #30363d);
+  border-radius: 6px;
+  background: var(--bgColor-muted, #0d1117);
+  padding: 2px;
+  gap: 2px;
+  align-self: flex-start;
+}
+.cf-code-seg-btn {
+  border: none;
+  background: transparent;
+  color: var(--fgColor-muted, #8b949e);
+  font-size: 12px;
+  font-weight: 500;
+  padding: 4px 10px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.cf-code-seg-btn[aria-pressed="true"] {
+  background: var(--bgColor-default, #21262d);
+  color: var(--fgColor-default, #e6edf3);
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px var(--borderColor-default, #30363d);
+}
+.cf-code-copy-row { display: flex; align-items: center; gap: 6px; }
+.cf-code-readonly-input {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--borderColor-default, #30363d);
+  background: var(--bgColor-inset, var(--bgColor-muted, #0d1117));
+  color: var(--fgColor-default, #e6edf3);
+  font-family: ui-monospace, SFMono-Regular, SF Mono, Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  box-sizing: border-box;
+}
+.cf-code-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 30px;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--borderColor-default, #30363d);
+  background: var(--button-default-bgColor-rest, var(--bgColor-muted, #21262d));
+  color: var(--fgColor-default, #e6edf3);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.cf-code-icon-btn:hover {
+  background: var(--button-default-bgColor-hover, rgba(110, 118, 129, 0.2));
+  border-color: var(--borderColor-accent-emphasis, #58a6ff);
+}
+.cf-code-divider { height: 1px; background: var(--borderColor-muted, #30363d); margin: 4px -16px; }
+.cf-code-action-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  margin: 0 -6px;
+  border-radius: 6px;
+  color: var(--fgColor-default, #e6edf3) !important;
+  text-decoration: none !important;
+  font-size: 13px;
+  font-weight: 500;
+}
+.cf-code-action-link:hover { background: var(--bgColor-neutral-muted, rgba(110, 118, 129, 0.14)); }
+.cf-agents-panel {
+  padding: 14px 16px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: 76vh;
+  overflow-y: auto;
+  box-sizing: border-box;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;
+}
+.cf-agents-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.cf-agents-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fgColor-default, #e6edf3);
+}
+.cf-agents-trust-note { font-size: 11px; color: var(--fgColor-muted, #8b949e); font-weight: 500; }
+.cf-agents-presets { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
+.cf-agents-preset-btn {
+  border: 1px solid var(--borderColor-default, #30363d);
+  background: var(--bgColor-muted, rgba(110, 118, 129, 0.1));
+  color: var(--fgColor-muted, #c9d1d9);
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 11px;
+  font-weight: 500;
+  text-align: center;
+  cursor: pointer;
+  transition: border-color 0.12s ease, color 0.12s ease, background-color 0.12s ease;
+}
+.cf-agents-preset-btn:hover {
+  border-color: var(--borderColor-accent-emphasis, #58a6ff);
+  color: var(--fgColor-default, #e6edf3);
+  background: var(--bgColor-neutral-muted, rgba(110, 118, 129, 0.18));
+}
+.cf-agents-field { display: flex; flex-direction: column; gap: 4px; }
+.cf-agents-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--fgColor-default, #e6edf3);
+}
+.cf-agents-counter { font-size: 11px; font-weight: 400; color: var(--fgColor-muted, #8b949e); font-variant-numeric: tabular-nums; }
+.cf-agents-textarea {
+  width: 100%;
+  min-height: 68px;
+  max-height: 160px;
+  resize: vertical;
+  padding: 7px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--borderColor-default, #30363d);
+  background: var(--bgColor-inset, var(--bgColor-default, #0d1117));
+  color: var(--fgColor-default, #e6edf3);
+  font-family: inherit;
+  font-size: 12.5px;
+  line-height: 1.45;
+  box-sizing: border-box;
+}
+.cf-agents-textarea:focus,
+.cf-agents-input:focus,
+.cf-agents-select:focus {
+  outline: none;
+  border-color: var(--focus-outlineColor, #1f6feb);
+  box-shadow: 0 0 0 2px rgba(31, 111, 235, 0.25);
+}
+.cf-agents-grid { display: grid; grid-template-columns: 1fr 1.3fr; gap: 8px; }
+.cf-agents-input,
+.cf-agents-select {
+  width: 100%;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--borderColor-default, #30363d);
+  background: var(--bgColor-inset, var(--bgColor-default, #0d1117));
+  color: var(--fgColor-default, #e6edf3);
+  font-family: inherit;
+  font-size: 12px;
+  box-sizing: border-box;
+}
+.cf-agents-meta-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.cf-agents-checkbox-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--fgColor-default, #e6edf3);
+  cursor: pointer;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cf-agents-pr-wrap { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; font-size: 11.5px; color: var(--fgColor-muted, #8b949e); }
+.cf-agents-pr-input { width: 68px; height: 26px; padding: 0 6px; font-size: 11.5px; }
+.cf-agents-status { font-size: 11.5px; line-height: 1.35; color: var(--fgColor-muted, #8b949e); min-height: 16px; }
+.cf-agents-status[data-cf-t3-status="invalid"] { color: var(--fgColor-attention, #d29922); }
+.cf-agents-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.cf-agents-btn-secondary,
+.cf-agents-btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: none !important;
+  cursor: pointer;
+  box-sizing: border-box;
+  white-space: nowrap;
+  transition: background-color 0.12s ease, border-color 0.12s ease, opacity 0.12s ease;
+}
+.cf-agents-btn-secondary {
+  border: 1px solid var(--borderColor-default, #30363d);
+  background: var(--button-default-bgColor-rest, var(--bgColor-muted, #21262d));
+  color: var(--fgColor-default, #e6edf3) !important;
+}
+.cf-agents-btn-secondary:hover:not(:disabled) {
+  background: var(--button-default-bgColor-hover, rgba(110, 118, 129, 0.2));
+  border-color: var(--borderColor-accent-emphasis, #58a6ff);
+}
+.cf-agents-btn-primary {
+  border: 1px solid var(--button-primary-borderColor-rest, rgba(240, 246, 252, 0.1));
+  background: var(--button-primary-bgColor-rest, #238636);
+  color: var(--button-primary-fgColor-rest, #ffffff) !important;
+}
+.cf-agents-btn-primary:hover:not([aria-disabled="true"]) { background: var(--button-primary-bgColor-hover, #2ea043); }
+.cf-agents-btn-secondary:disabled,
+.cf-agents-btn-primary[aria-disabled="true"] { opacity: 0.45; filter: saturate(0.35); cursor: not-allowed; pointer-events: none; }`);
 
   return blocks.join('\n\n');
 }
@@ -5387,6 +5688,827 @@ export function buildExtensionZipEntries(
     }
   }
 
+  // Secure Code Dropdown — "Agents" Section (T3 Code Prompt Link Builder)
+  const CF_T3_PROMPT_BASE_URL = "https://app.t3.codes/new";
+  const CF_T3_PROMPT_MAX_LENGTH = 8000;
+  const CF_T3_MODEL_MAX_LENGTH = 80;
+  const CF_ALLOWED_AGENT_HOSTS = new Set(["app.t3.codes"]);
+  const CF_ALLOWED_T3_PROVIDERS = new Set(["", "codex", "claude", "antigravity", "grok", "opencode"]);
+  const CF_BIDI_TROJAN_RE = /[\\u202A-\\u202E\\u2066-\\u2069\\u200E\\u200F\\u061C\\uFEFF]/g;
+  const CF_CTRL_MULTILINE_RE = /[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F-\\u009F]/g;
+  const CF_CTRL_SINGLELINE_RE = /[\\u0000-\\u001F\\u007F-\\u009F]/g;
+  const CF_GH_OWNER_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
+  const CF_GH_REPO_RE = /^[A-Za-z0-9._-]{1,100}$/;
+  const CF_GIT_BRANCH_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/;
+  const CF_MODEL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$/;
+  const CF_PR_NUM_RE = /^[1-9][0-9]{0,7}$/;
+  const CF_AGENT_PRESETS = [
+    { id: "architecture", label: "Explain architecture", prompt: "Map out the architecture, key entry points, and data flow of this repository." },
+    { id: "security", label: "Security review", prompt: "Audit this repository for security risks, untrusted input boundaries, and unsafe defaults." },
+    { id: "bugs", label: "Find bugs & gaps", prompt: "Review the core logic for edge-case bugs, race conditions, and missing test coverage." },
+    { id: "onboard", label: "Quickstart guide", prompt: "Summarize how to run, test, and safely make changes in this codebase." },
+  ];
+  const CF_SVG_SPARKLE = "M7.53 1.282a.5.5 0 0 1 .94 0l1.148 3.21a2.5 2.5 0 0 0 1.509 1.509l3.21 1.148a.5.5 0 0 1 0 .94l-3.21 1.148a2.5 2.5 0 0 0-1.509 1.509l-1.148 3.21a.5.5 0 0 1-.94 0l-1.148-3.21a2.5 2.5 0 0 0-1.509-1.509L1.663 8.089a.5.5 0 0 1 0-.94l3.21-1.148a2.5 2.5 0 0 0 1.509-1.509Z";
+  const CF_SVG_COPY = "M0 6.75C0 5.784.784 5 1.75 5h1.5a.75.75 0 0 1 0 1.5h-1.5a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-1.5a.75.75 0 0 1 1.5 0v1.5A1.75 1.75 0 0 1 9.25 16h-7.5A1.75 1.75 0 0 1 0 14.25ZM5 1.75C5 .784 5.784 0 6.75 0h7.5C15.216 0 16 .784 16 1.75v7.5A1.75 1.75 0 0 1 14.25 11h-7.5A1.75 1.75 0 0 1 5 9.25Zm1.75-.25a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-7.5a.25.25 0 0 0-.25-.25Z";
+  const CF_SVG_EXTERNAL = "M3.75 2h3.5a.75.75 0 0 1 0 1.5h-3.5a.25.25 0 0 0-.25.25v8.5c0 .138.112.25.25.25h8.5a.25.25 0 0 0 .25-.25v-3.5a.75.75 0 0 1 1.5 0v3.5A1.75 1.75 0 0 1 12.25 14h-8.5A1.75 1.75 0 0 1 2 12.25v-8.5C2 2.784 2.784 2 3.75 2Zm6.854-1h4.146a.25.25 0 0 1 .25.25v4.146a.25.25 0 0 1-.427.177L13.03 4.03 9.28 7.78a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042l3.75-3.75-1.543-1.543A.25.25 0 0 1 10.604 1Z";
+  const CF_SVG_TERMINAL = "M0 2.75C0 1.784.784 1 1.75 1h12.5c.966 0 1.75.784 1.75 1.75v10.5A1.75 1.75 0 0 1 14.25 15H1.75A1.75 1.75 0 0 1 0 13.25Zm1.75-.25a.25.25 0 0 0-.25.25v10.5c0 .138.112.25.25.25h12.5a.25.25 0 0 0 .25-.25V2.75a.25.25 0 0 0-.25-.25ZM7.25 8a.749.749 0 0 1-.22.53l-2.25 2.25a.749.749 0 0 1-1.275-.326.749.749 0 0 1 .215-.734L5.44 8 3.72 6.28a.749.749 0 0 1 .326-1.275.749.749 0 0 1 .734.215l2.25 2.25c.141.14.22.331.22.53Zm1.5 1.5h3a.75.75 0 0 1 0 1.5h-3a.75.75 0 0 1 0-1.5Z";
+  const CF_SVG_FILE = "M2 1.75C2 .784 2.784 0 3.75 0h6.586c.464 0 .909.184 1.237.513l2.914 2.914c.329.328.513.773.513 1.237v9.586A1.75 1.75 0 0 1 13.25 16h-9.5A1.75 1.75 0 0 1 2 14.25Zm1.75-.25a.25.25 0 0 0-.25.25v12.5c0 .138.112.25.25.25h9.5a.25.25 0 0 0 .25-.25V6h-2.75A1.75 1.75 0 0 1 9 4.25V1.5Zm6.75.062V4.25c0 .138.112.25.25.25h2.688l-.011-.013-2.914-2.914-.013-.011Z";
+
+  function cfSanitizeAgentText(raw, multiline, maxLen) {
+    const normalized = (raw || "").replace(/\\r\\n?/g, "\\n");
+    const stripped = normalized
+      .replace(CF_BIDI_TROJAN_RE, "")
+      .replace(multiline ? CF_CTRL_MULTILINE_RE : CF_CTRL_SINGLELINE_RE, "");
+    return stripped.length > maxLen ? stripped.slice(0, maxLen) : stripped;
+  }
+
+  function cfValidateRepoSlug(owner, repo) {
+    const o = (owner || "").trim();
+    const r = (repo || "").trim();
+    if (!CF_GH_OWNER_RE.test(o) || !CF_GH_REPO_RE.test(r)) return null;
+    if (r === "." || r === ".." || r.indexOf("..") !== -1) return null;
+    return o + "/" + r;
+  }
+
+  function cfValidateGitBranch(branch) {
+    const b = (branch || "").trim();
+    if (!b) return null;
+    if (b.startsWith("-") || b.startsWith("/") || b.endsWith("/")) return null;
+    if (b.indexOf("..") !== -1 || b.indexOf("//") !== -1 || b.indexOf("@{") !== -1) return null;
+    if (!CF_GIT_BRANCH_RE.test(b)) return null;
+    return b;
+  }
+
+  function cfIsAllowedExternalAgentUrl(rawUrl) {
+    try {
+      const parsed = new URL(rawUrl);
+      if (parsed.protocol !== "https:") return false;
+      if (parsed.username || parsed.password) return false;
+      const host = parsed.hostname.toLowerCase();
+      if (!CF_ALLOWED_AGENT_HOSTS.has(host)) return false;
+      if (host === "app.t3.codes" && parsed.pathname !== "/new") return false;
+      return true;
+    } catch (_e) {
+      return false;
+    }
+  }
+
+  function cfBuildT3PromptLink(input) {
+    const cleanedPrompt = (input.prompt || "")
+      .replace(/\\r\\n?/g, "\\n")
+      .replace(CF_BIDI_TROJAN_RE, "")
+      .replace(CF_CTRL_MULTILINE_RE, "")
+      .trim();
+    const charCount = cleanedPrompt.length;
+
+    if (charCount > CF_T3_PROMPT_MAX_LENGTH) {
+      return { status: "invalid", message: "Prompt exceeds T3 Code's 8,000 character limit.", charCount };
+    }
+
+    const slug = cfValidateRepoSlug(input.owner, input.repo);
+    if (input.includeRepo && !slug) {
+      return { status: "invalid", message: "Repository name could not be validated safely.", charCount };
+    }
+
+    const rawPr = (input.prNumber || "").trim().replace(/^#/, "");
+    let formattedPr = null;
+    if (rawPr) {
+      if (!CF_PR_NUM_RE.test(rawPr) || !slug) {
+        return { status: "invalid", message: "PR number must be a positive integer.", charCount };
+      }
+      formattedPr = slug + "/" + rawPr;
+    }
+
+    if (!cleanedPrompt && !formattedPr) {
+      return { status: "invalid", message: "Enter a prompt or PR number to create a T3 Code link.", charCount };
+    }
+
+    const cleanProvider = (input.provider || "").trim().toLowerCase();
+    if (!CF_ALLOWED_T3_PROVIDERS.has(cleanProvider)) {
+      return { status: "invalid", message: "Select a supported T3 Code provider.", charCount };
+    }
+
+    const cleanModel = cfSanitizeAgentText(input.model || "", false, CF_T3_MODEL_MAX_LENGTH + 1).trim();
+    if (cleanModel && (cleanModel.length > CF_T3_MODEL_MAX_LENGTH || !CF_MODEL_ID_RE.test(cleanModel))) {
+      return { status: "invalid", message: 'Model ID may only use letters, numbers, ".", "_", ":", "/", and "-".', charCount };
+    }
+
+    const url = new URL(CF_T3_PROMPT_BASE_URL);
+    if (cleanedPrompt) url.searchParams.set("prompt", cleanedPrompt);
+    if (input.includeRepo && slug) url.searchParams.set("repo", slug);
+    if (formattedPr) url.searchParams.set("pr", formattedPr);
+    if (cleanProvider) url.searchParams.set("provider", cleanProvider);
+    if (cleanModel) url.searchParams.set("model", cleanModel);
+
+    const finalUrl = url.toString();
+    if (!cfIsAllowedExternalAgentUrl(finalUrl)) {
+      return { status: "invalid", message: "Generated link failed URL safety validation.", charCount };
+    }
+    return { status: "ready", url: finalUrl, charCount };
+  }
+
+  function cfDetectCurrentPrNumber() {
+    const m = window.location.pathname.match(/^\\/[^/]+\\/[^/]+\\/pull\\/([1-9][0-9]{0,7})(?:\\/|$)/);
+    return m ? m[1] : "";
+  }
+
+  function cfCopyTextFallback(text) {
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "true");
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      ta.style.pointerEvents = "none";
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand("copy");
+      ta.remove();
+      return Boolean(ok);
+    } catch (_e) {
+      return false;
+    }
+  }
+
+  function cfCopyTextSafely(text) {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      return navigator.clipboard.writeText(text).then(
+        () => true,
+        () => cfCopyTextFallback(text)
+      );
+    }
+    return Promise.resolve(cfCopyTextFallback(text));
+  }
+
+  function cfCreateStaticSvgIcon(pathD, size) {
+    const px = size || 14;
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 16 16");
+    svg.setAttribute("width", String(px));
+    svg.setAttribute("height", String(px));
+    svg.setAttribute("fill", "currentColor");
+    svg.setAttribute("aria-hidden", "true");
+    const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    p.setAttribute("d", pathD);
+    svg.appendChild(p);
+    return svg;
+  }
+
+  function stopGitHubHotkeysInsideForm(el) {
+    const stopIfNotEscape = (e) => {
+      if (e.key !== "Escape") e.stopPropagation();
+    };
+    el.addEventListener("keydown", stopIfNotEscape);
+    el.addEventListener("keypress", stopIfNotEscape);
+    el.addEventListener("keyup", stopIfNotEscape);
+  }
+
+  function createAgentsPanelElement(meta) {
+    const panel = document.createElement("div");
+    panel.className = "cf-agents-panel";
+    panel.setAttribute("data-cf-agents-panel", "true");
+    panel.setAttribute("data-testid", "cf-agents-panel");
+    panel.setAttribute("role", "tabpanel");
+    panel.setAttribute("aria-label", "Agents");
+    stopGitHubHotkeysInsideForm(panel);
+
+    const slug = cfValidateRepoSlug(meta.owner, meta.repo);
+
+    const header = document.createElement("div");
+    header.className = "cf-agents-header";
+    const titleWrap = document.createElement("div");
+    titleWrap.className = "cf-agents-title-wrap";
+    titleWrap.appendChild(cfCreateStaticSvgIcon(CF_SVG_SPARKLE, 15));
+    const titleSpan = document.createElement("span");
+    titleSpan.textContent = "T3 Code prompt link";
+    titleWrap.appendChild(titleSpan);
+    const trustNote = document.createElement("span");
+    trustNote.className = "cf-agents-trust-note";
+    trustNote.textContent = "Draft only · never auto-runs";
+    header.appendChild(titleWrap);
+    header.appendChild(trustNote);
+    panel.appendChild(header);
+
+    const presetsWrap = document.createElement("div");
+    presetsWrap.className = "cf-agents-presets";
+    presetsWrap.setAttribute("aria-label", "Prompt presets");
+
+    const form = document.createElement("form");
+    form.noValidate = true;
+    form.className = "cf-agents-field";
+    form.style.gap = "10px";
+    form.addEventListener("submit", (e) => e.preventDefault());
+
+    const promptField = document.createElement("div");
+    promptField.className = "cf-agents-field";
+    const promptLabelRow = document.createElement("div");
+    promptLabelRow.className = "cf-agents-label-row";
+    const promptLabel = document.createElement("label");
+    promptLabel.htmlFor = "cf-t3-prompt-input";
+    promptLabel.textContent = "Prompt";
+    const counterEl = document.createElement("span");
+    counterEl.className = "cf-agents-counter";
+    counterEl.textContent = "0 / 8,000";
+    promptLabelRow.appendChild(promptLabel);
+    promptLabelRow.appendChild(counterEl);
+
+    const promptTextarea = document.createElement("textarea");
+    promptTextarea.id = "cf-t3-prompt-input";
+    promptTextarea.className = "cf-agents-textarea";
+    promptTextarea.placeholder = "Describe the task for T3 Code (creates a shareable draft link)...";
+    promptTextarea.setAttribute("data-testid", "cf-t3-prompt-input");
+    promptTextarea.maxLength = CF_T3_PROMPT_MAX_LENGTH + 50;
+    promptField.appendChild(promptLabelRow);
+    promptField.appendChild(promptTextarea);
+
+    const grid = document.createElement("div");
+    grid.className = "cf-agents-grid";
+
+    const providerField = document.createElement("div");
+    providerField.className = "cf-agents-field";
+    const providerLabel = document.createElement("label");
+    providerLabel.htmlFor = "cf-t3-provider-select";
+    providerLabel.className = "cf-agents-label-row";
+    providerLabel.textContent = "Provider";
+    const providerSelect = document.createElement("select");
+    providerSelect.id = "cf-t3-provider-select";
+    providerSelect.className = "cf-agents-select";
+    providerSelect.setAttribute("data-testid", "cf-t3-provider-select");
+    [
+      { value: "", label: "Default" },
+      { value: "codex", label: "Codex" },
+      { value: "claude", label: "Claude" },
+      { value: "antigravity", label: "Antigravity" },
+      { value: "grok", label: "Grok" },
+      { value: "opencode", label: "OpenCode" },
+    ].forEach((opt) => {
+      const option = document.createElement("option");
+      option.value = opt.value;
+      option.textContent = opt.label;
+      providerSelect.appendChild(option);
+    });
+    providerField.appendChild(providerLabel);
+    providerField.appendChild(providerSelect);
+
+    const modelField = document.createElement("div");
+    modelField.className = "cf-agents-field";
+    const modelLabel = document.createElement("label");
+    modelLabel.htmlFor = "cf-t3-model-input";
+    modelLabel.className = "cf-agents-label-row";
+    modelLabel.textContent = "Model (optional)";
+    const modelInput = document.createElement("input");
+    modelInput.id = "cf-t3-model-input";
+    modelInput.type = "text";
+    modelInput.className = "cf-agents-input";
+    modelInput.placeholder = "e.g. gpt-5.4";
+    modelInput.maxLength = CF_T3_MODEL_MAX_LENGTH;
+    modelInput.autocomplete = "off";
+    modelInput.spellcheck = false;
+    modelInput.setAttribute("data-testid", "cf-t3-model-input");
+    modelField.appendChild(modelLabel);
+    modelField.appendChild(modelInput);
+    grid.appendChild(providerField);
+    grid.appendChild(modelField);
+
+    const metaRow = document.createElement("div");
+    metaRow.className = "cf-agents-meta-row";
+    const repoCheckboxLabel = document.createElement("label");
+    repoCheckboxLabel.className = "cf-agents-checkbox-label";
+    const repoCheckbox = document.createElement("input");
+    repoCheckbox.type = "checkbox";
+    repoCheckbox.checked = Boolean(slug);
+    repoCheckbox.disabled = !slug;
+    repoCheckbox.setAttribute("data-testid", "cf-t3-include-repo");
+    const repoCheckboxText = document.createElement("span");
+    repoCheckboxText.textContent = slug ? "Attach " + slug : "Attach repo";
+    repoCheckboxLabel.appendChild(repoCheckbox);
+    repoCheckboxLabel.appendChild(repoCheckboxText);
+
+    const prWrap = document.createElement("label");
+    prWrap.className = "cf-agents-pr-wrap";
+    const prText = document.createElement("span");
+    prText.textContent = "PR #";
+    const prInput = document.createElement("input");
+    prInput.type = "text";
+    prInput.inputMode = "numeric";
+    prInput.className = "cf-agents-input cf-agents-pr-input";
+    prInput.placeholder = "optional";
+    prInput.maxLength = 8;
+    prInput.value = cfDetectCurrentPrNumber();
+    prInput.setAttribute("aria-label", "Pull request number");
+    prInput.setAttribute("data-testid", "cf-t3-pr-input");
+    prWrap.appendChild(prText);
+    prWrap.appendChild(prInput);
+    metaRow.appendChild(repoCheckboxLabel);
+    metaRow.appendChild(prWrap);
+
+    const previewInput = document.createElement("input");
+    previewInput.type = "text";
+    previewInput.readOnly = true;
+    previewInput.className = "cf-code-readonly-input";
+    previewInput.setAttribute("aria-label", "Generated T3 Code prompt link");
+    previewInput.setAttribute("data-testid", "cf-t3-url-preview");
+    previewInput.placeholder = "https://app.t3.codes/new?prompt=...";
+
+    const statusEl = document.createElement("div");
+    statusEl.className = "cf-agents-status";
+    statusEl.setAttribute("role", "status");
+    statusEl.setAttribute("data-testid", "cf-t3-status");
+
+    const actionsRow = document.createElement("div");
+    actionsRow.className = "cf-agents-actions";
+    const copyBtn = document.createElement("button");
+    copyBtn.type = "button";
+    copyBtn.className = "cf-agents-btn-secondary";
+    copyBtn.setAttribute("data-testid", "cf-t3-copy-btn");
+    copyBtn.appendChild(cfCreateStaticSvgIcon(CF_SVG_COPY, 13));
+    const copyBtnText = document.createElement("span");
+    copyBtnText.textContent = "Copy link";
+    copyBtn.appendChild(copyBtnText);
+
+    const openLink = document.createElement("a");
+    openLink.className = "cf-agents-btn-primary";
+    openLink.target = "_blank";
+    openLink.rel = "noopener noreferrer";
+    openLink.setAttribute("data-testid", "cf-t3-open-link");
+    openLink.appendChild(cfCreateStaticSvgIcon(CF_SVG_EXTERNAL, 13));
+    const openLinkText = document.createElement("span");
+    openLinkText.textContent = "Open in T3 Code";
+    openLink.appendChild(openLinkText);
+    actionsRow.appendChild(copyBtn);
+    actionsRow.appendChild(openLink);
+
+    let latestValidUrl = null;
+    let copyTimer = null;
+
+    const syncT3LinkState = () => {
+      const res = cfBuildT3PromptLink({
+        prompt: promptTextarea.value,
+        owner: meta.owner,
+        repo: meta.repo,
+        includeRepo: repoCheckbox.checked,
+        provider: providerSelect.value,
+        model: modelInput.value,
+        prNumber: prInput.value,
+      });
+      counterEl.textContent = res.charCount.toLocaleString() + " / 8,000";
+      if (res.status === "ready") {
+        latestValidUrl = res.url;
+        previewInput.value = res.url;
+        statusEl.setAttribute("data-cf-t3-status", "ready");
+        statusEl.textContent = "Verified https://app.t3.codes/new link ready.";
+        copyBtn.disabled = false;
+        openLink.href = res.url;
+        openLink.removeAttribute("aria-disabled");
+      } else {
+        latestValidUrl = null;
+        previewInput.value = "";
+        const isUntouchedEmpty =
+          !promptTextarea.value.trim() && !prInput.value.trim() && !modelInput.value.trim();
+        statusEl.setAttribute("data-cf-t3-status", isUntouchedEmpty ? "idle" : "invalid");
+        statusEl.textContent = isUntouchedEmpty
+          ? "Pick a preset or enter a prompt / PR # to generate a link."
+          : res.message;
+        copyBtn.disabled = true;
+        openLink.removeAttribute("href");
+        openLink.setAttribute("aria-disabled", "true");
+      }
+    };
+
+    CF_AGENT_PRESETS.forEach((preset) => {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "cf-agents-preset-btn";
+      chip.textContent = preset.label;
+      chip.setAttribute("data-cf-preset-id", preset.id);
+      chip.addEventListener("click", () => {
+        promptTextarea.value = preset.prompt;
+        syncT3LinkState();
+        promptTextarea.focus();
+      });
+      presetsWrap.appendChild(chip);
+    });
+
+    copyBtn.addEventListener("click", () => {
+      if (!latestValidUrl || !cfIsAllowedExternalAgentUrl(latestValidUrl)) return;
+      cfCopyTextSafely(latestValidUrl).then((ok) => {
+        if (!ok) return;
+        copyBtnText.textContent = "Copied!";
+        if (copyTimer !== null) window.clearTimeout(copyTimer);
+        copyTimer = window.setTimeout(() => {
+          copyBtnText.textContent = "Copy link";
+          copyTimer = null;
+        }, 1800);
+      });
+    });
+
+    promptTextarea.addEventListener("input", syncT3LinkState);
+    providerSelect.addEventListener("change", syncT3LinkState);
+    modelInput.addEventListener("input", syncT3LinkState);
+    repoCheckbox.addEventListener("change", syncT3LinkState);
+    prInput.addEventListener("input", syncT3LinkState);
+
+    form.appendChild(presetsWrap);
+    form.appendChild(promptField);
+    form.appendChild(grid);
+    form.appendChild(metaRow);
+    form.appendChild(previewInput);
+    form.appendChild(statusEl);
+    form.appendChild(actionsRow);
+    panel.appendChild(form);
+    syncT3LinkState();
+    return panel;
+  }
+
+  function findNativeCodeOverlay() {
+    const overlays = document.querySelectorAll(
+      '[class*="AnchoredOverlay"], .Overlay, [role="dialog"], get-repo details[open] .dropdown-menu, get-repo [data-target="get-repo.modal"]'
+    );
+    for (let i = 0; i < overlays.length; i++) {
+      const el = overlays[i];
+      if (el.classList && el.classList.contains("cf-code-popover")) continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.width < 120 || rect.height < 80) continue;
+      const text = el.textContent || "";
+      if (
+        (text.indexOf("Clone") !== -1 &&
+          (text.indexOf("HTTPS") !== -1 || text.indexOf("SSH") !== -1 || text.indexOf("GitHub CLI") !== -1)) ||
+        text.indexOf("Download ZIP") !== -1
+      ) {
+        return el;
+      }
+    }
+    return null;
+  }
+
+  function enhanceNativeCodeOverlay(overlay, meta) {
+    if (overlay.getAttribute("data-cf-code-overlay") === "true") return;
+    overlay.setAttribute("data-cf-code-overlay", "true");
+    overlay.setAttribute("data-cf-code-active-tab", "native");
+
+    const agentsPanel = createAgentsPanelElement(meta);
+    const nativeTabs = Array.from(overlay.querySelectorAll('[role="tab"], button, a')).filter((el) => {
+      const t = (el.textContent || "").trim();
+      return t === "Local" || t === "Codespaces";
+    });
+
+    if (nativeTabs.length >= 2) {
+      const tabList = nativeTabs[0].closest('[role="tablist"], ul, nav') || nativeTabs[0].parentElement;
+      if (tabList) {
+        let host = tabList;
+        while (host && host.parentElement && host.parentElement !== overlay) {
+          host = host.parentElement;
+        }
+        if (host && host.parentElement === overlay) {
+          host.setAttribute("data-cf-code-tabs-host", "true");
+        }
+
+        const agentsTabBtn = document.createElement("button");
+        agentsTabBtn.type = "button";
+        agentsTabBtn.className = "cf-code-tab-btn";
+        agentsTabBtn.setAttribute("role", "tab");
+        agentsTabBtn.setAttribute("aria-selected", "false");
+        agentsTabBtn.setAttribute("data-cf-code-agents-tab", "true");
+        agentsTabBtn.setAttribute("data-testid", "cf-code-tab-agents");
+        agentsTabBtn.textContent = "Agents";
+
+        const activateAgents = () => {
+          overlay.setAttribute("data-cf-code-active-tab", "agents");
+          agentsTabBtn.setAttribute("aria-selected", "true");
+          nativeTabs.forEach((nt) => nt.setAttribute("aria-selected", "false"));
+          Array.from(overlay.children || []).forEach((child) => {
+            if (
+              child &&
+              child !== agentsPanel &&
+              !child.contains(tabList) &&
+              !(child.classList && child.classList.contains("sentinel"))
+            ) {
+              child.setAttribute("data-cf-native-tabpanel-hidden", "true");
+            }
+          });
+        };
+
+        const activateNative = () => {
+          overlay.setAttribute("data-cf-code-active-tab", "native");
+          agentsTabBtn.setAttribute("aria-selected", "false");
+          overlay.querySelectorAll('[data-cf-native-tabpanel-hidden="true"]').forEach((el) => {
+            el.removeAttribute("data-cf-native-tabpanel-hidden");
+          });
+        };
+
+        agentsTabBtn.addEventListener("click", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          activateAgents();
+        });
+        nativeTabs.forEach((nt) => nt.addEventListener("click", activateNative));
+
+        if (tabList.tagName.toLowerCase() === "ul") {
+          const li = document.createElement("li");
+          li.setAttribute("role", "presentation");
+          li.appendChild(agentsTabBtn);
+          tabList.appendChild(li);
+        } else {
+          tabList.appendChild(agentsTabBtn);
+        }
+        overlay.appendChild(agentsPanel);
+        return;
+      }
+    }
+
+    const tabBar = document.createElement("div");
+    tabBar.className = "cf-code-tabs";
+    tabBar.setAttribute("role", "tablist");
+    tabBar.setAttribute("data-cf-code-tabs-host", "true");
+
+    const localTab = document.createElement("button");
+    localTab.type = "button";
+    localTab.className = "cf-code-tab-btn";
+    localTab.setAttribute("role", "tab");
+    localTab.setAttribute("aria-selected", "true");
+    localTab.setAttribute("data-testid", "cf-code-tab-local");
+    localTab.textContent = "Local";
+
+    const agentsTab = document.createElement("button");
+    agentsTab.type = "button";
+    agentsTab.className = "cf-code-tab-btn";
+    agentsTab.setAttribute("role", "tab");
+    agentsTab.setAttribute("aria-selected", "false");
+    agentsTab.setAttribute("data-cf-code-agents-tab", "true");
+    agentsTab.setAttribute("data-testid", "cf-code-tab-agents");
+    agentsTab.textContent = "Agents";
+
+    localTab.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      overlay.setAttribute("data-cf-code-active-tab", "native");
+      localTab.setAttribute("aria-selected", "true");
+      agentsTab.setAttribute("aria-selected", "false");
+    });
+    agentsTab.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      overlay.setAttribute("data-cf-code-active-tab", "agents");
+      localTab.setAttribute("aria-selected", "false");
+      agentsTab.setAttribute("aria-selected", "true");
+    });
+
+    tabBar.appendChild(localTab);
+    tabBar.appendChild(agentsTab);
+    const firstNonSentinel = Array.from(overlay.children || []).find(
+      (c) => !(c && c.classList && c.classList.contains("sentinel"))
+    );
+    if (firstNonSentinel) {
+      overlay.insertBefore(tabBar, firstNonSentinel);
+    } else {
+      overlay.prepend(tabBar);
+    }
+    overlay.appendChild(agentsPanel);
+  }
+
+  let activeFallbackCodePopover = null;
+  let activeFallbackCodeTrigger = null;
+  let fallbackCodeDismissBound = false;
+
+  function closeFallbackCodePopover() {
+    if (activeFallbackCodePopover) {
+      activeFallbackCodePopover.remove();
+      activeFallbackCodePopover = null;
+    }
+    if (activeFallbackCodeTrigger) {
+      activeFallbackCodeTrigger.setAttribute("aria-expanded", "false");
+      activeFallbackCodeTrigger = null;
+    }
+  }
+
+  function buildFallbackCodePopover(meta) {
+    const slug = cfValidateRepoSlug(meta.owner, meta.repo) || meta.owner + "/" + meta.repo;
+    const safeBranch = cfValidateGitBranch(meta.branch) || "main";
+
+    const pop = document.createElement("div");
+    pop.className = "cf-code-popover";
+    pop.setAttribute("role", "dialog");
+    pop.setAttribute("aria-label", "Code options");
+    pop.setAttribute("data-testid", "cf-code-popover");
+    pop.addEventListener("click", (e) => e.stopPropagation());
+
+    const tabBar = document.createElement("div");
+    tabBar.className = "cf-code-tabs";
+    tabBar.setAttribute("role", "tablist");
+
+    const localTab = document.createElement("button");
+    localTab.type = "button";
+    localTab.className = "cf-code-tab-btn";
+    localTab.setAttribute("role", "tab");
+    localTab.setAttribute("aria-selected", "true");
+    localTab.setAttribute("data-testid", "cf-code-tab-local");
+    localTab.textContent = "Local";
+
+    const csTab = document.createElement("button");
+    csTab.type = "button";
+    csTab.className = "cf-code-tab-btn";
+    csTab.setAttribute("role", "tab");
+    csTab.setAttribute("aria-selected", "false");
+    csTab.setAttribute("data-testid", "cf-code-tab-codespaces");
+    csTab.textContent = "Codespaces";
+
+    const agentsTab = document.createElement("button");
+    agentsTab.type = "button";
+    agentsTab.className = "cf-code-tab-btn";
+    agentsTab.setAttribute("role", "tab");
+    agentsTab.setAttribute("aria-selected", "false");
+    agentsTab.setAttribute("data-cf-code-agents-tab", "true");
+    agentsTab.setAttribute("data-testid", "cf-code-tab-agents");
+    agentsTab.textContent = "Agents";
+
+    tabBar.appendChild(localTab);
+    tabBar.appendChild(csTab);
+    tabBar.appendChild(agentsTab);
+    pop.appendChild(tabBar);
+
+    const localPanel = document.createElement("div");
+    localPanel.className = "cf-code-local-panel";
+    localPanel.setAttribute("role", "tabpanel");
+
+    const cloneTitle = document.createElement("div");
+    cloneTitle.className = "cf-code-section-title";
+    cloneTitle.appendChild(cfCreateStaticSvgIcon(CF_SVG_TERMINAL, 14));
+    const cloneTitleText = document.createElement("span");
+    cloneTitleText.textContent = "Clone";
+    cloneTitle.appendChild(cloneTitleText);
+
+    const cloneUrls = {
+      https: "https://github.com/" + slug + ".git",
+      ssh: "git@github.com:" + slug + ".git",
+      cli: "gh repo clone " + slug,
+    };
+
+    const seg = document.createElement("div");
+    seg.className = "cf-code-segmented";
+    const cloneInput = document.createElement("input");
+    cloneInput.type = "text";
+    cloneInput.readOnly = true;
+    cloneInput.className = "cf-code-readonly-input";
+    cloneInput.value = cloneUrls.https;
+    cloneInput.setAttribute("aria-label", "Clone URL");
+
+    const segBtns = [];
+    [
+      { key: "https", label: "HTTPS" },
+      { key: "ssh", label: "SSH" },
+      { key: "cli", label: "GitHub CLI" },
+    ].forEach((item, idx) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "cf-code-seg-btn";
+      b.textContent = item.label;
+      b.setAttribute("aria-pressed", idx === 0 ? "true" : "false");
+      b.addEventListener("click", () => {
+        cloneInput.value = cloneUrls[item.key];
+        segBtns.forEach((s) => s.btn.setAttribute("aria-pressed", s.key === item.key ? "true" : "false"));
+      });
+      segBtns.push({ key: item.key, btn: b });
+      seg.appendChild(b);
+    });
+
+    const copyRow = document.createElement("div");
+    copyRow.className = "cf-code-copy-row";
+    const copyCloneBtn = document.createElement("button");
+    copyCloneBtn.type = "button";
+    copyCloneBtn.className = "cf-code-icon-btn";
+    copyCloneBtn.setAttribute("aria-label", "Copy clone URL");
+    copyCloneBtn.textContent = "Copy";
+    copyCloneBtn.addEventListener("click", () => {
+      cfCopyTextSafely(cloneInput.value).then((ok) => {
+        if (!ok) return;
+        copyCloneBtn.textContent = "Copied";
+        window.setTimeout(() => { copyCloneBtn.textContent = "Copy"; }, 1500);
+      });
+    });
+    copyRow.appendChild(cloneInput);
+    copyRow.appendChild(copyCloneBtn);
+
+    const localDivider = document.createElement("div");
+    localDivider.className = "cf-code-divider";
+
+    const zipLink = document.createElement("a");
+    zipLink.className = "cf-code-action-link";
+    const encodedBranch = safeBranch.split("/").map(encodeURIComponent).join("/");
+    const zipHref = "https://github.com/" + slug + "/archive/refs/heads/" + encodedBranch + ".zip";
+    if (cfIsAllowedExternalAgentUrl(zipHref)) zipLink.href = zipHref;
+    zipLink.target = "_blank";
+    zipLink.rel = "noopener noreferrer";
+    zipLink.appendChild(cfCreateStaticSvgIcon(CF_SVG_FILE, 14));
+    const zipText = document.createElement("span");
+    zipText.textContent = "Download ZIP";
+    zipLink.appendChild(zipText);
+
+    localPanel.appendChild(cloneTitle);
+    localPanel.appendChild(seg);
+    localPanel.appendChild(copyRow);
+    localPanel.appendChild(localDivider);
+    localPanel.appendChild(zipLink);
+
+    const csPanel = document.createElement("div");
+    csPanel.className = "cf-code-codespaces-panel";
+    csPanel.setAttribute("role", "tabpanel");
+    csPanel.style.display = "none";
+    const csLink = document.createElement("a");
+    csLink.className = "cf-agents-btn-secondary";
+    const csHref = "https://github.com/codespaces/new?hide_repo_select=true&ref=" + encodeURIComponent(safeBranch);
+    if (cfIsAllowedExternalAgentUrl(csHref)) csLink.href = csHref;
+    csLink.target = "_blank";
+    csLink.rel = "noopener noreferrer";
+    csLink.textContent = "Open GitHub Codespaces ↗";
+    csPanel.appendChild(csLink);
+
+    const agentsPanel = createAgentsPanelElement(meta);
+    agentsPanel.style.display = "none";
+
+    const setActiveTab = (tab) => {
+      localTab.setAttribute("aria-selected", tab === "local" ? "true" : "false");
+      csTab.setAttribute("aria-selected", tab === "codespaces" ? "true" : "false");
+      agentsTab.setAttribute("aria-selected", tab === "agents" ? "true" : "false");
+      localPanel.style.display = tab === "local" ? "flex" : "none";
+      csPanel.style.display = tab === "codespaces" ? "flex" : "none";
+      agentsPanel.style.display = tab === "agents" ? "flex" : "none";
+    };
+
+    localTab.addEventListener("click", () => setActiveTab("local"));
+    csTab.addEventListener("click", () => setActiveTab("codespaces"));
+    agentsTab.addEventListener("click", () => setActiveTab("agents"));
+
+    pop.appendChild(localPanel);
+    pop.appendChild(csPanel);
+    pop.appendChild(agentsPanel);
+    return pop;
+  }
+
+  function enhanceCodeDropdownAgents() {
+    const meta = resolveRepoMetadata();
+    if (!meta) return;
+
+    const nativeOverlay = findNativeCodeOverlay();
+    if (nativeOverlay) {
+      closeFallbackCodePopover();
+      enhanceNativeCodeOverlay(nativeOverlay, meta);
+    }
+
+    const codeBtn =
+      document.querySelector(".cf-header-code-li button, .cf-header-code-li summary") ||
+      document.querySelector('[data-cf-header-code-btn="true"]');
+
+    if (codeBtn && codeBtn.getAttribute("data-cf-agents-trigger-bound") !== "true") {
+      codeBtn.setAttribute("data-cf-agents-trigger-bound", "true");
+      codeBtn.addEventListener("click", (e) => {
+        if (activeFallbackCodePopover) {
+          e.stopPropagation();
+          closeFallbackCodePopover();
+          return;
+        }
+        window.requestAnimationFrame(() => {
+          const liveNative = findNativeCodeOverlay();
+          if (liveNative) {
+            const latestMeta = resolveRepoMetadata();
+            if (latestMeta) enhanceNativeCodeOverlay(liveNative, latestMeta);
+            return;
+          }
+          if (codeBtn.getAttribute("aria-expanded") === "true") return;
+          const latestMeta = resolveRepoMetadata();
+          if (!latestMeta) return;
+          const hostLi = codeBtn.closest(".cf-header-code-li") || codeBtn.parentElement;
+          if (!hostLi) return;
+          const pop = buildFallbackCodePopover(latestMeta);
+          hostLi.appendChild(pop);
+          codeBtn.setAttribute("aria-expanded", "true");
+          activeFallbackCodePopover = pop;
+          activeFallbackCodeTrigger = codeBtn;
+        });
+      });
+    }
+
+    if (!fallbackCodeDismissBound) {
+      fallbackCodeDismissBound = true;
+      document.addEventListener("click", (e) => {
+        if (!activeFallbackCodePopover) return;
+        const target = e.target;
+        if (
+          target &&
+          (activeFallbackCodePopover.contains(target) ||
+            (activeFallbackCodeTrigger && activeFallbackCodeTrigger.contains(target)))
+        ) {
+          return;
+        }
+        closeFallbackCodePopover();
+      });
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && activeFallbackCodePopover) {
+          closeFallbackCodePopover();
+        }
+      });
+    }
+  }
+
   function moveFileControlsIntoFileBrowser() {
     if (isReactAppHydrating()) return;
 
@@ -6169,6 +7291,7 @@ export function buildExtensionZipEntries(
     injectRepoHeaderOwnerAvatar();
     replaceForkSubmenuCreateWithForksList();
     moveGreenCodeButtonBesideStar();
+    enhanceCodeDropdownAgents();
     enhanceStackedLanguages();
     mountMillerColumnsBrowser();
     moveFileControlsIntoFileBrowser();
@@ -6219,6 +7342,7 @@ export function buildExtensionZipEntries(
   });
   function handleNavigationEvent() {
     closeFilePreviewModal();
+    closeFallbackCodePopover();
     runDomPass();
   }
   window.addEventListener("popstate", handleNavigationEvent);

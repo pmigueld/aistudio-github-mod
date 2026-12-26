@@ -767,4 +767,21 @@ test('generated content.js executes cleanly at document_start without throwing r
       stylesCss.includes('.cf-miller-open-link'),
     'generated styles.css must style GitHub Octicon file browser icons, truncation, chevron, and external link'
   );
+  assert.ok(
+    stylesCss.includes('.cf-code-popover') &&
+      stylesCss.includes('.cf-agents-panel') &&
+      stylesCss.includes('data-cf-code-active-tab="agents"'),
+    'generated styles.css must style the Code dropdown Agents tab and T3 Code prompt link form'
+  );
+  assert.ok(
+    contentJs.includes('enhanceCodeDropdownAgents') &&
+      contentJs.includes('https://app.t3.codes/new') &&
+      contentJs.includes('cfIsAllowedExternalAgentUrl') &&
+      contentJs.includes('"antigravity"') &&
+      contentJs.includes('"grok"') &&
+      contentJs.includes('"opencode"') &&
+      !contentJs.includes('Agent shortcuts') &&
+      contentJs.includes('noopener noreferrer'),
+    'generated content.js must include the hardened T3 Code prompt builder with Antigravity, Grok, and OpenCode providers and no Agent shortcuts section'
+  );
 });
